@@ -49,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -138,7 +139,10 @@ fun MainScreen(viewModel: MainViewModel) {
                     onSelectFilter = viewModel::setFilter,
                     onCreatePlaylist = viewModel::createPlaylist,
                     onDeletePlaylist = viewModel::deletePlaylist,
-                    onPlay = viewModel::playTrack,
+                    onPlay = { track ->
+                        viewModel.playTrack(track)
+                        showFullPlayer = true
+                    },
                     onToggleFavorite = viewModel::toggleFavorite,
                     onEditMeta = viewModel::editTrackMeta,
                     onAddToPlaylist = viewModel::addTrackToPlaylist,
@@ -150,8 +154,10 @@ fun MainScreen(viewModel: MainViewModel) {
     }
 
     if (showFullPlayer && state.currentTrack != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showFullPlayer = false },
+            sheetState = sheetState,
             containerColor = MujiColors.PaperBg,
             dragHandle = null
         ) {
@@ -172,6 +178,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 onNext = viewModel::skipNext,
                 onToggleShuffle = viewModel::toggleShuffle,
                 onCycleRepeat = viewModel::cycleRepeatMode,
+                onToggleFavorite = { viewModel.toggleFavorite(state.currentTrack!!) },
                 onSelectSpeed = viewModel::setPlaybackSpeed,
                 onSetSleepMinutes = viewModel::setSleepTimerMinutes,
                 onSetSleepAfterTrack = viewModel::setSleepAfterCurrentTrack,
@@ -968,6 +975,7 @@ private fun FullPlayerSheet(
     onNext: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onSetSleepMinutes: (Int?) -> Unit,
     onSetSleepAfterTrack: () -> Unit,
@@ -1032,25 +1040,44 @@ private fun FullPlayerSheet(
             coverPath = track.coverPath,
             isCurrent = true,
             isPlaying = isPlaying,
-            sizeDp = 180
+            sizeDp = 220
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = track.title,
-            color = MujiColors.InkPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = track.artist,
-            color = MujiColors.InkSecondary,
-            fontSize = 13.sp
-        )
+        Spacer(modifier = Modifier.height(22.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    color = MujiColors.InkPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = track.artist,
+                    color = MujiColors.InkSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onToggleFavorite) {
+                Icon(
+                    imageVector = if (track.isFavorite) {
+                        Icons.Outlined.Favorite
+                    } else {
+                        Icons.Outlined.FavoriteBorder
+                    },
+                    contentDescription = "我的最愛",
+                    tint = if (track.isFavorite) MujiColors.MujiRed else MujiColors.InkMuted
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(18.dp))
         val maxVal = durationMs.coerceAtLeast(1L).toFloat()

@@ -9,8 +9,16 @@ import java.io.File
 
 class YoutubeDownloader {
 
+    private fun applyYoutubeClientArgs(request: YoutubeDLRequest) {
+        request.addOption("--no-playlist")
+        request.addOption("--extractor-args", "youtube:player_client=android_vr,tv_embedded,web")
+    }
+
     suspend fun fetchVideoInfo(url: String): VideoPreview = withContext(Dispatchers.IO) {
-        val info = YoutubeDL.getInstance().getInfo(url.trim())
+        val request = YoutubeDLRequest(url.trim()).apply {
+            applyYoutubeClientArgs(this)
+        }
+        val info = YoutubeDL.getInstance().getInfo(request)
         VideoPreview(
             id = info.id ?: "",
             title = info.title ?: "未命名音訊",
@@ -27,7 +35,8 @@ class YoutubeDownloader {
         onProgress: (Float, String) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
         val request = YoutubeDLRequest(url.trim()).apply {
-            addOption("--no-playlist")
+            applyYoutubeClientArgs(this)
+            addOption("-f", "bestaudio/best")
             addOption("-x")
             addOption("--audio-format", "mp3")
             addOption("--audio-quality", "${qualityKbps}K")

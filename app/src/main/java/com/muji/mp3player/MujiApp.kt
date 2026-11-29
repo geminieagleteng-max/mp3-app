@@ -23,6 +23,7 @@ class MujiApp : Application() {
                 YoutubeDL.getInstance().init(this@MujiApp)
                 FFmpeg.getInstance().init(this@MujiApp)
                 isDownloaderReady = true
+                runCatching { YoutubeDL.getInstance().updateYoutubeDL(this@MujiApp) }
             } catch (e: Exception) {
                 Log.e("MujiApp", "Failed to initialize YoutubeDL/FFmpeg", e)
             }
