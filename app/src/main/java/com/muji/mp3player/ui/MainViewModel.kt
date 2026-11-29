@@ -16,8 +16,10 @@ import com.muji.mp3player.MujiApp
 import com.muji.mp3player.data.AudioRepository
 import com.muji.mp3player.downloader.YoutubeDownloader
 import com.muji.mp3player.model.AudioTrack
+import com.muji.mp3player.model.Playlist
 import com.muji.mp3player.model.VideoPreview
 import com.muji.mp3player.player.PlaybackService
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +27,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+
+enum class LibraryFilter {
+    ALL, FAVORITES, PLAYLIST
+}
 
 data class MainUiState(
     val urlInput: String = "",
@@ -37,13 +43,29 @@ data class MainUiState(
     val errorMessage: String? = null,
     val infoMessage: String? = null,
     val tracks: List<AudioTrack> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val activeFilter: LibraryFilter = LibraryFilter.ALL,
+    val activePlaylistId: String? = null,
     val currentTrack: AudioTrack? = null,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
-    val repeatMode: Int = Player.REPEAT_MODE_ALL
-)
+    val repeatMode: Int = Player.REPEAT_MODE_ALL,
+    val playbackSpeed: Float = 1.0f,
+    val sleepTimerRemainingSec: Int? = null,
+    val sleepAfterCurrentTrack: Boolean = false
+) {
+    val filteredTracks: List<AudioTrack>
+        get() = when (activeFilter) {
+            LibraryFilter.ALL -> tracks
+            LibraryFilter.FAVORITES -> tracks.filter { it.isFavorite }
+            LibraryFilter.PLAYLIST -> {
+                val ids = playlists.find { it.id == activePlaylistId }?.trackIds?.toSet() ?: emptySet()
+                tracks.filter { it.id in ids }
+            }
+        }
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = AudioRepository(application)
@@ -54,6 +76,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
+    private var sleepTimerJob: Job? = null
 
     init {
         refreshLibrary()
@@ -72,12 +95,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 mediaController = controller
                 controller.repeatMode = _uiState.value.repeatMode
                 controller.shuffleModeEnabled = _uiState.value.shuffleEnabled
+                controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
                 controller.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _uiState.update { it.copy(isPlaying = isPlaying) }
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        if (_uiState.value.sleepAfterCurrentTrack &&
+                            reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                        ) {
+                            controller.pause()
+                            _uiState.update {
+                                it.copy(sleepAfterCurrentTrack = false, isPlaying = false)
+                            }
+                        }
                         val id = mediaItem?.mediaId
                         val matched = _uiState.value.tracks.find { it.id == id }
                         _uiState.update {
@@ -92,6 +124,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (playbackState == Player.STATE_READY) {
                             _uiState.update {
                                 it.copy(durationMs = controller.duration.coerceAtLeast(0L))
+                            }
+                        } else if (playbackState == Player.STATE_ENDED &&
+                            _uiState.value.sleepAfterCurrentTrack
+                        ) {
+                            _uiState.update {
+                                it.copy(sleepAfterCurrentTrack = false, isPlaying = false)
                             }
                         }
                     }
@@ -127,14 +165,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedQuality = quality) }
     }
 
-    fun clearError() {
-        _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
+    fun setFilter(filter: LibraryFilter, playlistId: String? = null) {
+        _uiState.update { it.copy(activeFilter = filter, activePlaylistId = playlistId) }
     }
 
     fun refreshLibrary() {
         viewModelScope.launch {
-            val tracks = repository.loadLocalTracks()
-            _uiState.update { it.copy(tracks = tracks) }
+            val (tracks, playlists) = repository.loadLibrary()
+            _uiState.update { state ->
+                val updatedCurrent = state.currentTrack?.let { cur ->
+                    tracks.find { it.id == cur.id }
+                }
+                state.copy(
+                    tracks = tracks,
+                    playlists = playlists,
+                    currentTrack = updatedCurrent
+                )
+            }
         }
     }
 
@@ -240,23 +287,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playTrack(track: AudioTrack) {
         val player = mediaController ?: return
-        val allTracks = _uiState.value.tracks
-        val index = allTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        val queue = _uiState.value.filteredTracks.ifEmpty { _uiState.value.tracks }
+        val index = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
-        val mediaItems = allTracks.map { item ->
+        val mediaItems = queue.map { item ->
+            val metadataBuilder = MediaMetadata.Builder()
+                .setTitle(item.title)
+                .setArtist(item.artist)
+            item.coverPath?.let { cover ->
+                metadataBuilder.setArtworkUri(Uri.fromFile(File(cover)))
+            }
             MediaItem.Builder()
                 .setMediaId(item.id)
                 .setUri(Uri.fromFile(File(item.filePath)))
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(item.title)
-                        .setArtist(item.artist)
-                        .build()
-                )
+                .setMediaMetadata(metadataBuilder.build())
                 .build()
         }
 
         player.setMediaItems(mediaItems, index, 0L)
+        player.setPlaybackSpeed(_uiState.value.playbackSpeed)
         player.prepare()
         player.play()
         _uiState.update {
@@ -276,6 +325,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun seekTo(positionMs: Long) {
         mediaController?.seekTo(positionMs)
         _uiState.update { it.copy(positionMs = positionMs) }
+    }
+
+    fun skipBy(deltaMs: Long) {
+        val player = mediaController ?: return
+        val target = (player.currentPosition + deltaMs).coerceIn(0L, player.duration.coerceAtLeast(0L))
+        seekTo(target)
     }
 
     fun skipNext() {
@@ -302,6 +357,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(repeatMode = next) }
     }
 
+    fun setPlaybackSpeed(speed: Float) {
+        mediaController?.setPlaybackSpeed(speed)
+        _uiState.update { it.copy(playbackSpeed = speed) }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int?) {
+        sleepTimerJob?.cancel()
+        if (minutes == null) {
+            _uiState.update {
+                it.copy(sleepTimerRemainingSec = null, sleepAfterCurrentTrack = false)
+            }
+            return
+        }
+        val totalSec = minutes * 60
+        _uiState.update {
+            it.copy(sleepTimerRemainingSec = totalSec, sleepAfterCurrentTrack = false)
+        }
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = totalSec
+            while (remaining > 0) {
+                delay(1000)
+                remaining -= 1
+                _uiState.update { it.copy(sleepTimerRemainingSec = remaining) }
+            }
+            mediaController?.pause()
+            _uiState.update { it.copy(sleepTimerRemainingSec = null, isPlaying = false) }
+        }
+    }
+
+    fun setSleepAfterCurrentTrack() {
+        sleepTimerJob?.cancel()
+        _uiState.update {
+            it.copy(sleepTimerRemainingSec = null, sleepAfterCurrentTrack = true)
+        }
+    }
+
+    fun toggleFavorite(track: AudioTrack) {
+        viewModelScope.launch {
+            repository.toggleFavorite(track.id)
+            refreshLibrary()
+        }
+    }
+
+    fun editTrackMeta(track: AudioTrack, newTitle: String, newArtist: String) {
+        if (newTitle.isBlank()) return
+        viewModelScope.launch {
+            repository.updateTrackMeta(track.id, newTitle, newArtist.ifBlank { "YouTube Audio" })
+            refreshLibrary()
+        }
+    }
+
+    fun createPlaylist(name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.createPlaylist(name)
+            refreshLibrary()
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        viewModelScope.launch {
+            repository.deletePlaylist(playlistId)
+            if (_uiState.value.activePlaylistId == playlistId) {
+                _uiState.update { it.copy(activeFilter = LibraryFilter.ALL, activePlaylistId = null) }
+            }
+            refreshLibrary()
+        }
+    }
+
+    fun addTrackToPlaylist(playlistId: String, trackId: String) {
+        viewModelScope.launch {
+            repository.addTrackToPlaylist(playlistId, trackId)
+            refreshLibrary()
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        viewModelScope.launch {
+            repository.removeTrackFromPlaylist(playlistId, trackId)
+            refreshLibrary()
+        }
+    }
+
     fun deleteTrack(track: AudioTrack) {
         viewModelScope.launch {
             if (_uiState.value.currentTrack?.id == track.id) {
@@ -314,6 +452,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        sleepTimerJob?.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()
     }

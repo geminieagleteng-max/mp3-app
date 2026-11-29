@@ -32,6 +32,8 @@ class YoutubeDownloader {
             addOption("--audio-format", "mp3")
             addOption("--audio-quality", "${qualityKbps}K")
             addOption("--embed-metadata")
+            addOption("--embed-thumbnail")
+            addOption("--convert-thumbnails", "jpg")
             addOption("-o", "${outputDir.absolutePath}/%(title).100s.%(ext)s")
         }
 

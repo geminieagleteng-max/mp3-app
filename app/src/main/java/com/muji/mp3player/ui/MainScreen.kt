@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,17 +24,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOne
+import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,13 +72,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.muji.mp3player.model.AudioTrack
+import com.muji.mp3player.model.Playlist
 import com.muji.mp3player.ui.theme.MujiColors
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,10 +134,15 @@ fun MainScreen(viewModel: MainViewModel) {
                 )
             } else {
                 LibraryTab(
-                    tracks = state.tracks,
-                    currentTrack = state.currentTrack,
-                    isPlaying = state.isPlaying,
+                    state = state,
+                    onSelectFilter = viewModel::setFilter,
+                    onCreatePlaylist = viewModel::createPlaylist,
+                    onDeletePlaylist = viewModel::deletePlaylist,
                     onPlay = viewModel::playTrack,
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onEditMeta = viewModel::editTrackMeta,
+                    onAddToPlaylist = viewModel::addTrackToPlaylist,
+                    onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
                     onDelete = viewModel::deleteTrack
                 )
             }
@@ -145,12 +162,19 @@ fun MainScreen(viewModel: MainViewModel) {
                 durationMs = state.durationMs,
                 shuffleEnabled = state.shuffleEnabled,
                 repeatMode = state.repeatMode,
+                playbackSpeed = state.playbackSpeed,
+                sleepTimerRemainingSec = state.sleepTimerRemainingSec,
+                sleepAfterCurrentTrack = state.sleepAfterCurrentTrack,
                 onSeek = viewModel::seekTo,
+                onSkipBy = viewModel::skipBy,
                 onTogglePlay = viewModel::togglePlayPause,
                 onPrev = viewModel::skipPrevious,
                 onNext = viewModel::skipNext,
                 onToggleShuffle = viewModel::toggleShuffle,
                 onCycleRepeat = viewModel::cycleRepeatMode,
+                onSelectSpeed = viewModel::setPlaybackSpeed,
+                onSetSleepMinutes = viewModel::setSleepTimerMinutes,
+                onSetSleepAfterTrack = viewModel::setSleepAfterCurrentTrack,
                 onClose = { showFullPlayer = false }
             )
         }
@@ -535,108 +559,315 @@ private fun DownloadTab(
 
 @Composable
 private fun LibraryTab(
-    tracks: List<AudioTrack>,
-    currentTrack: AudioTrack?,
-    isPlaying: Boolean,
+    state: MainUiState,
+    onSelectFilter: (LibraryFilter, String?) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
     onPlay: (AudioTrack) -> Unit,
+    onToggleFavorite: (AudioTrack) -> Unit,
+    onEditMeta: (AudioTrack, String, String) -> Unit,
+    onAddToPlaylist: (String, String) -> Unit,
+    onRemoveFromPlaylist: (String, String) -> Unit,
     onDelete: (AudioTrack) -> Unit
 ) {
-    if (tracks.isEmpty()) {
-        Box(
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var editingTrack by remember { mutableStateOf<AudioTrack?>(null) }
+    var playlistTargetTrack by remember { mutableStateOf<AudioTrack?>(null) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    imageVector = Icons.Outlined.MusicNote,
-                    contentDescription = null,
-                    tint = MujiColors.InkMuted,
-                    modifier = Modifier.size(36.dp)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "音樂庫目前沒有檔案",
-                    color = MujiColors.InkSecondary,
-                    fontSize = 14.sp
-                )
-                Text(
-                    text = "請先至「下載 MP3」分頁保存音樂",
-                    color = MujiColors.InkMuted,
-                    fontSize = 12.sp
+            FilterChipBox(
+                label = "全部 (${state.tracks.size})",
+                selected = state.activeFilter == LibraryFilter.ALL,
+                onClick = { onSelectFilter(LibraryFilter.ALL, null) }
+            )
+            FilterChipBox(
+                label = "我的最愛 (${state.tracks.count { it.isFavorite }})",
+                selected = state.activeFilter == LibraryFilter.FAVORITES,
+                onClick = { onSelectFilter(LibraryFilter.FAVORITES, null) }
+            )
+            state.playlists.forEach { playlist ->
+                FilterChipBox(
+                    label = "${playlist.name} (${playlist.trackIds.size})",
+                    selected = state.activeFilter == LibraryFilter.PLAYLIST &&
+                        state.activePlaylistId == playlist.id,
+                    onClick = { onSelectFilter(LibraryFilter.PLAYLIST, playlist.id) }
                 )
             }
+            FilterChipBox(
+                label = "+ 新增歌單",
+                selected = false,
+                onClick = { showCreatePlaylistDialog = true }
+            )
         }
-        return
-    }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MujiColors.CardBg, RoundedCornerShape(4.dp))
-            .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp))
-    ) {
-        items(tracks, key = { it.id }) { track ->
-            val isCurrent = currentTrack?.id == track.id
+        if (state.activeFilter == LibraryFilter.PLAYLIST && state.activePlaylistId != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(if (isCurrent) MujiColors.PaperBg else MujiColors.CardBg)
-                    .clickable { onPlay(track) }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.End
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .border(
-                            1.dp,
-                            if (isCurrent) MujiColors.MujiRed else MujiColors.Hairline,
-                            RoundedCornerShape(2.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
+                TextButton(onClick = { onDeletePlaylist(state.activePlaylistId) }) {
+                    Text("刪除此歌單", color = MujiColors.InkMuted, fontSize = 11.sp)
+                }
+            }
+        } else {
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        val displayed = state.filteredTracks
+        if (displayed.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        imageVector = if (isCurrent && isPlaying) {
-                            Icons.Outlined.Pause
-                        } else {
-                            Icons.Outlined.PlayArrow
-                        },
+                        imageVector = Icons.Outlined.MusicNote,
                         contentDescription = null,
-                        tint = if (isCurrent) MujiColors.MujiRed else MujiColors.InkSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        color = if (isCurrent) MujiColors.MujiRed else MujiColors.InkPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "${track.artist} · ${formatMillis(track.durationMs)} · ${formatMb(track.sizeBytes)}",
-                        color = MujiColors.InkMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = { onDelete(track) }) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "刪除",
                         tint = MujiColors.InkMuted,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = if (state.tracks.isEmpty()) "音樂庫目前沒有檔案" else "此分類尚無歌曲",
+                        color = MujiColors.InkSecondary,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = if (state.tracks.isEmpty()) {
+                            "請先至「下載 MP3」分頁保存音樂"
+                        } else {
+                            "可在歌曲右側選單加入歌單或標記最愛"
+                        },
+                        color = MujiColors.InkMuted,
+                        fontSize = 12.sp
                     )
                 }
             }
-            HorizontalDivider(color = MujiColors.Hairline, thickness = 1.dp)
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MujiColors.CardBg, RoundedCornerShape(4.dp))
+                    .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp))
+            ) {
+                items(displayed, key = { it.id }) { track ->
+                    val isCurrent = state.currentTrack?.id == track.id
+                    var menuExpanded by remember { mutableStateOf(false) }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (isCurrent) MujiColors.PaperBg else MujiColors.CardBg)
+                            .clickable { onPlay(track) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TrackCoverThumb(
+                            coverPath = track.coverPath,
+                            isCurrent = isCurrent,
+                            isPlaying = state.isPlaying,
+                            sizeDp = 44
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                color = if (isCurrent) MujiColors.MujiRed else MujiColors.InkPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${track.artist} · ${formatMillis(track.durationMs)} · ${formatMb(track.sizeBytes)}",
+                                color = MujiColors.InkMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { onToggleFavorite(track) }) {
+                            Icon(
+                                imageVector = if (track.isFavorite) {
+                                    Icons.Outlined.Favorite
+                                } else {
+                                    Icons.Outlined.FavoriteBorder
+                                },
+                                contentDescription = "我的最愛",
+                                tint = if (track.isFavorite) MujiColors.MujiRed else MujiColors.InkMuted,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { menuExpanded = true }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MoreVert,
+                                    contentDescription = "更多",
+                                    tint = MujiColors.InkMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                                containerColor = MujiColors.CardBg
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("加入歌單", fontSize = 13.sp, color = MujiColors.InkPrimary) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        playlistTargetTrack = track
+                                    }
+                                )
+                                if (state.activeFilter == LibraryFilter.PLAYLIST &&
+                                    state.activePlaylistId != null
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("從此歌單移除", fontSize = 13.sp, color = MujiColors.InkPrimary) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onRemoveFromPlaylist(state.activePlaylistId, track.id)
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("編輯歌名 / 歌手", fontSize = 13.sp, color = MujiColors.InkPrimary) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        editingTrack = track
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("刪除檔案", fontSize = 13.sp, color = MujiColors.MujiRed) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onDelete(track)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MujiColors.Hairline, thickness = 1.dp)
+                }
+            }
+        }
+    }
+
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreate = { name ->
+                onCreatePlaylist(name)
+                showCreatePlaylistDialog = false
+            }
+        )
+    }
+
+    editingTrack?.let { track ->
+        EditTrackDialog(
+            track = track,
+            onDismiss = { editingTrack = null },
+            onSave = { title, artist ->
+                onEditMeta(track, title, artist)
+                editingTrack = null
+            }
+        )
+    }
+
+    playlistTargetTrack?.let { track ->
+        AddToPlaylistDialog(
+            playlists = state.playlists,
+            onDismiss = { playlistTargetTrack = null },
+            onSelectPlaylist = { playlistId ->
+                onAddToPlaylist(playlistId, track.id)
+                playlistTargetTrack = null
+            },
+            onCreateNew = {
+                playlistTargetTrack = null
+                showCreatePlaylistDialog = true
+            }
+        )
+    }
+}
+
+@Composable
+private fun FilterChipBox(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .border(
+                1.dp,
+                if (selected) MujiColors.MujiRed else MujiColors.Hairline,
+                RoundedCornerShape(2.dp)
+            )
+            .background(
+                if (selected) MujiColors.CardBg else MujiColors.PaperBg,
+                RoundedCornerShape(2.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) MujiColors.MujiRed else MujiColors.InkSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+private fun TrackCoverThumb(
+    coverPath: String?,
+    isCurrent: Boolean,
+    isPlaying: Boolean,
+    sizeDp: Int
+) {
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(MujiColors.PaperBg)
+            .border(
+                1.dp,
+                if (isCurrent) MujiColors.MujiRed else MujiColors.Hairline,
+                RoundedCornerShape(2.dp)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (coverPath != null) {
+            AsyncImage(
+                model = File(coverPath),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                imageVector = if (isCurrent && isPlaying) {
+                    Icons.Outlined.Pause
+                } else {
+                    Icons.Outlined.MusicNote
+                },
+                contentDescription = null,
+                tint = if (isCurrent) MujiColors.MujiRed else MujiColors.InkMuted,
+                modifier = Modifier.size((sizeDp / 2).dp)
+            )
         }
     }
 }
@@ -674,9 +905,16 @@ private fun MiniPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                TrackCoverThumb(
+                    coverPath = track.coverPath,
+                    isCurrent = true,
+                    isPlaying = isPlaying,
+                    sizeDp = 38
+                )
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
@@ -720,19 +958,28 @@ private fun FullPlayerSheet(
     durationMs: Long,
     shuffleEnabled: Boolean,
     repeatMode: Int,
+    playbackSpeed: Float,
+    sleepTimerRemainingSec: Int?,
+    sleepAfterCurrentTrack: Boolean,
     onSeek: (Long) -> Unit,
+    onSkipBy: (Long) -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onSetSleepMinutes: (Int?) -> Unit,
+    onSetSleepAfterTrack: () -> Unit,
     onClose: () -> Unit
 ) {
+    var showSleepDialog by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 28.dp, vertical = 24.dp),
+            .padding(horizontal = 26.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -746,33 +993,55 @@ private fun FullPlayerSheet(
                 fontSize = 11.sp,
                 letterSpacing = 1.5.sp
             )
-            TextButton(onClick = onClose) {
-                Text("收合", color = MujiColors.InkSecondary, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { showSleepDialog = true }) {
+                    Icon(
+                        imageVector = Icons.Outlined.Bedtime,
+                        contentDescription = "睡眠定時",
+                        tint = if (sleepTimerRemainingSec != null || sleepAfterCurrentTrack) {
+                            MujiColors.MujiRed
+                        } else {
+                            MujiColors.InkSecondary
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    val timerText = when {
+                        sleepAfterCurrentTrack -> "播完本首"
+                        sleepTimerRemainingSec != null -> formatSeconds(sleepTimerRemainingSec.toLong())
+                        else -> "定時"
+                    }
+                    Text(
+                        text = timerText,
+                        color = if (sleepTimerRemainingSec != null || sleepAfterCurrentTrack) {
+                            MujiColors.MujiRed
+                        } else {
+                            MujiColors.InkSecondary
+                        },
+                        fontSize = 12.sp
+                    )
+                }
+                TextButton(onClick = onClose) {
+                    Text("收合", color = MujiColors.InkSecondary, fontSize = 13.sp)
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-        Box(
-            modifier = Modifier
-                .size(180.dp)
-                .background(MujiColors.CardBg, RoundedCornerShape(4.dp))
-                .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.MusicNote,
-                contentDescription = null,
-                tint = MujiColors.MujiRed,
-                modifier = Modifier.size(56.dp)
-            )
-        }
+        Spacer(modifier = Modifier.height(16.dp))
+        TrackCoverThumb(
+            coverPath = track.coverPath,
+            isCurrent = true,
+            isPlaying = isPlaying,
+            sizeDp = 180
+        )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         Text(
             text = track.title,
             color = MujiColors.InkPrimary,
-            fontSize = 18.sp,
+            fontSize = 17.sp,
             fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
@@ -783,7 +1052,7 @@ private fun FullPlayerSheet(
             fontSize = 13.sp
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(18.dp))
         val maxVal = durationMs.coerceAtLeast(1L).toFloat()
         Slider(
             value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
@@ -803,7 +1072,7 @@ private fun FullPlayerSheet(
             Text(formatMillis(durationMs), color = MujiColors.InkMuted, fontSize = 11.sp)
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -821,12 +1090,20 @@ private fun FullPlayerSheet(
                     imageVector = Icons.Outlined.SkipPrevious,
                     contentDescription = "上一首",
                     tint = MujiColors.InkPrimary,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            IconButton(onClick = { onSkipBy(-10_000L) }) {
+                Icon(
+                    imageVector = Icons.Outlined.Replay10,
+                    contentDescription = "倒轉 10 秒",
+                    tint = MujiColors.InkSecondary,
+                    modifier = Modifier.size(24.dp)
                 )
             }
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(54.dp)
                     .background(MujiColors.MujiRed, RoundedCornerShape(4.dp))
                     .clickable(onClick = onTogglePlay),
                 contentAlignment = Alignment.Center
@@ -838,12 +1115,20 @@ private fun FullPlayerSheet(
                     modifier = Modifier.size(28.dp)
                 )
             }
+            IconButton(onClick = { onSkipBy(10_000L) }) {
+                Icon(
+                    imageVector = Icons.Outlined.Forward10,
+                    contentDescription = "快轉 10 秒",
+                    tint = MujiColors.InkSecondary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
             IconButton(onClick = onNext) {
                 Icon(
                     imageVector = Icons.Outlined.SkipNext,
                     contentDescription = "下一首",
                     tint = MujiColors.InkPrimary,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(28.dp)
                 )
             }
             IconButton(onClick = onCycleRepeat) {
@@ -862,8 +1147,211 @@ private fun FullPlayerSheet(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp)),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            listOf(0.8f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                val active = playbackSpeed == speed
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(if (active) MujiColors.CardBg else MujiColors.PaperBg)
+                        .clickable { onSelectSpeed(speed) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${speed}x",
+                        color = if (active) MujiColors.MujiRed else MujiColors.InkSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
     }
+
+    if (showSleepDialog) {
+        SleepTimerDialog(
+            onDismiss = { showSleepDialog = false },
+            onSelectMinutes = { mins ->
+                onSetSleepMinutes(mins)
+                showSleepDialog = false
+            },
+            onSelectAfterTrack = {
+                onSetSleepAfterTrack()
+                showSleepDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun SleepTimerDialog(
+    onDismiss: () -> Unit,
+    onSelectMinutes: (Int?) -> Unit,
+    onSelectAfterTrack: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MujiColors.CardBg,
+        title = { Text("睡眠定時器", color = MujiColors.InkPrimary, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(15 to "15 分鐘後停止", 30 to "30 分鐘後停止", 60 to "60 分鐘後停止").forEach { (m, label) ->
+                    OutlinedButton(
+                        onClick = { onSelectMinutes(m) },
+                        shape = RoundedCornerShape(2.dp),
+                        border = BorderStroke(1.dp, MujiColors.Hairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(label, color = MujiColors.InkPrimary, fontSize = 13.sp)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onSelectAfterTrack,
+                    shape = RoundedCornerShape(2.dp),
+                    border = BorderStroke(1.dp, MujiColors.Hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("播放完本首後停止", color = MujiColors.InkPrimary, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSelectMinutes(null) }) {
+                Text("關閉定時", color = MujiColors.MujiRed)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = MujiColors.InkSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun CreatePlaylistDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MujiColors.CardBg,
+        title = { Text("新增歌單", color = MujiColors.InkPrimary, fontSize = 16.sp) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = { Text("例如：睡前放鬆、工作專注", fontSize = 13.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { if (name.isNotBlank()) onCreate(name) }) {
+                Text("建立", color = MujiColors.MujiRed)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = MujiColors.InkSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun EditTrackDialog(
+    track: AudioTrack,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    var title by remember { mutableStateOf(track.title) }
+    var artist by remember { mutableStateOf(track.artist) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MujiColors.CardBg,
+        title = { Text("編輯歌曲資訊", color = MujiColors.InkPrimary, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("歌名") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    label = { Text("歌手 / 頻道") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (title.isNotBlank()) onSave(title, artist) }) {
+                Text("儲存", color = MujiColors.MujiRed)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = MujiColors.InkSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun AddToPlaylistDialog(
+    playlists: List<Playlist>,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (String) -> Unit,
+    onCreateNew: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MujiColors.CardBg,
+        title = { Text("加入歌單", color = MujiColors.InkPrimary, fontSize = 16.sp) },
+        text = {
+            if (playlists.isEmpty()) {
+                Text("尚未建立任何歌單，請先新增歌單。", color = MujiColors.InkSecondary, fontSize = 13.sp)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    playlists.forEach { pl ->
+                        OutlinedButton(
+                            onClick = { onSelectPlaylist(pl.id) },
+                            shape = RoundedCornerShape(2.dp),
+                            border = BorderStroke(1.dp, MujiColors.Hairline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(pl.name, color = MujiColors.InkPrimary, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onCreateNew) {
+                Text("+ 新增歌單", color = MujiColors.MujiRed)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("關閉", color = MujiColors.InkSecondary)
+            }
+        }
+    )
 }
 
 private fun formatSeconds(seconds: Long): String {
