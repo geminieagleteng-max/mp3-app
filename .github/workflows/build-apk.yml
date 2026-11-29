@@ -27,15 +27,19 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Build Debug APK
+        id: build_apk
+        continue-on-error: true
+        run: gradle assembleDebug --no-daemon --console=plain > build.log 2>&1
+
+      - name: Report build error
+        if: steps.build_apk.outcome == 'failure'
         run: |
-          set -o pipefail
-          gradle assembleDebug --no-daemon --console=plain 2>&1 | tee build.log || {
-            echo "### Build Error Log" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            tail -n 60 build.log >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            exit 1
-          }
+          python3 -c '
+          lines = open("build.log", errors="replace").read().splitlines()
+          msg = "\n".join(lines[-40:])
+          print("::error::" + msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
+          '
+          exit 1
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
