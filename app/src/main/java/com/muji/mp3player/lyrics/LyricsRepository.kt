@@ -27,8 +27,12 @@ class LyricsRepository(context: Context) {
     private val lyricsDir = File(context.filesDir, "lyrics").apply { if (!exists()) mkdirs() }
 
     private fun cacheFileFor(track: AudioTrack): File {
-        val key = File(track.filePath).nameWithoutExtension.hashCode()
-        return File(lyricsDir, "$key.lrc")
+        val rawName = if (track.filePath.startsWith("content://")) {
+            track.title
+        } else {
+            File(track.filePath).nameWithoutExtension
+        }
+        return File(lyricsDir, "${rawName.hashCode()}.lrc")
     }
 
     suspend fun getLyrics(track: AudioTrack, forceRefresh: Boolean = false): LyricsResult? =

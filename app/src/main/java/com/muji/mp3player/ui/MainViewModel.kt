@@ -14,6 +14,8 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.muji.mp3player.MujiApp
 import com.muji.mp3player.data.AudioRepository
+import com.muji.mp3player.data.StorageConfig
+import com.muji.mp3player.data.StorageMode
 import com.muji.mp3player.downloader.YoutubeDownloader
 import com.muji.mp3player.lyrics.LyricsRepository
 import com.muji.mp3player.lyrics.LyricsResult
@@ -60,7 +62,8 @@ data class MainUiState(
     val sleepTimerRemainingSec: Int? = null,
     val sleepAfterCurrentTrack: Boolean = false,
     val lyricsResult: LyricsResult? = null,
-    val isLoadingLyrics: Boolean = false
+    val isLoadingLyrics: Boolean = false,
+    val storageConfig: StorageConfig = StorageConfig()
 ) {
     val filteredTracks: List<AudioTrack>
         get() = when (activeFilter) {
@@ -190,9 +193,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeFilter = filter, activePlaylistId = playlistId) }
     }
 
+    fun setStorageMode(mode: StorageMode) {
+        repository.setStorageMode(mode)
+        _uiState.update { it.copy(storageConfig = repository.getStorageConfig()) }
+        refreshLibrary()
+    }
+
+    fun setAutoCreateAppFolder(enabled: Boolean) {
+        repository.setAutoCreateAppFolder(enabled)
+        _uiState.update { it.copy(storageConfig = repository.getStorageConfig()) }
+        refreshLibrary()
+    }
+
+    fun setCustomTreeUri(uri: Uri) {
+        repository.setCustomTreeUri(uri)
+        _uiState.update { it.copy(storageConfig = repository.getStorageConfig()) }
+        refreshLibrary()
+    }
+
     fun refreshLibrary() {
         viewModelScope.launch {
             val (tracks, playlists) = repository.loadLibrary()
+            val config = repository.getStorageConfig()
             _uiState.update { state ->
                 val updatedCurrent = state.currentTrack?.let { cur ->
                     tracks.find { it.id == cur.id }
@@ -200,7 +222,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(
                     tracks = tracks,
                     playlists = playlists,
-                    currentTrack = updatedCurrent
+                    currentTrack = updatedCurrent,
+                    storageConfig = config
                 )
             }
         }
@@ -289,15 +312,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .onSuccess { info -> _uiState.update { it.copy(preview = info) } }
                 }
 
+                val stagingDir = repository.getStagingDirectory()
                 downloader.downloadMp3(
                     url = url,
                     qualityKbps = _uiState.value.selectedQuality,
-                    outputDir = repository.getMusicDirectory()
+                    outputDir = stagingDir
                 ) { pct, status ->
                     _uiState.update {
                         it.copy(downloadProgress = pct, downloadStatusText = status)
                     }
                 }
+                repository.commitStagedDownloads(stagingDir)
 
                 refreshLibrary()
                 _uiState.update {
@@ -305,7 +330,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isDownloading = false,
                         downloadProgress = 100f,
                         downloadStatusText = "已完成下載並加入音樂庫",
-                        infoMessage = "已保存 MP3 至「音樂庫」分頁"
+                        infoMessage = "已保存 MP3 至：${it.storageConfig.displayPath}"
                     )
                 }
             } catch (e: Exception) {
@@ -336,9 +361,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     throw IllegalStateException("播放清單內找不到可下載的影片")
                 }
 
-                val musicDir = repository.getMusicDirectory()
-                val existingIds = repository.loadLibrary().first.map { it.id }.toSet()
                 val createdPlaylist = repository.createPlaylist(playlistInfo.title)
+                val allSavedIds = mutableListOf<String>()
 
                 var successCount = 0
                 val total = playlistInfo.entries.size
@@ -350,23 +374,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     runCatching {
+                        val stagingDir = repository.getStagingDirectory()
                         downloader.downloadMp3(
                             url = entry.url,
                             qualityKbps = _uiState.value.selectedQuality,
-                            outputDir = musicDir
+                            outputDir = stagingDir
                         ) { pct, _ ->
                             val overall = ((idx + pct / 100f) / total.toFloat()) * 100f
                             _uiState.update {
                                 it.copy(downloadProgress = overall.coerceIn(0f, 99f))
                             }
                         }
+                        allSavedIds.addAll(repository.commitStagedDownloads(stagingDir))
                         successCount++
                     }
                 }
 
-                val (allTracks, _) = repository.loadLibrary()
-                allTracks.filter { it.id !in existingIds }.forEach { newTrack ->
-                    repository.addTrackToPlaylist(createdPlaylist.id, newTrack.id)
+                allSavedIds.forEach { newId ->
+                    repository.addTrackToPlaylist(createdPlaylist.id, newId)
                 }
                 refreshLibrary()
 
@@ -413,9 +438,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             item.coverPath?.let { cover ->
                 metadataBuilder.setArtworkUri(Uri.fromFile(File(cover)))
             }
+            val trackUri = if (item.filePath.startsWith("content://")) {
+                Uri.parse(item.filePath)
+            } else {
+                Uri.fromFile(File(item.filePath))
+            }
             MediaItem.Builder()
                 .setMediaId(item.id)
-                .setUri(Uri.fromFile(File(item.filePath)))
+                .setUri(trackUri)
                 .setMediaMetadata(metadataBuilder.build())
                 .build()
         }

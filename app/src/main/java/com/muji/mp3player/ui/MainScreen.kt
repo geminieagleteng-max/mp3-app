@@ -1,5 +1,8 @@
 package com.muji.mp3player.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,10 +59,14 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -82,6 +89,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import com.muji.mp3player.data.StorageConfig
+import com.muji.mp3player.data.StorageMode
 import com.muji.mp3player.lyrics.LyricsResult
 import com.muji.mp3player.model.AudioTrack
 import com.muji.mp3player.model.Playlist
@@ -137,7 +146,10 @@ fun MainScreen(viewModel: MainViewModel) {
                     onTogglePlaylistMode = viewModel::setDownloadWholePlaylist,
                     onFetchInfo = viewModel::fetchPreview,
                     onSelectQuality = viewModel::selectQuality,
-                    onDownload = viewModel::downloadMp3
+                    onDownload = viewModel::downloadMp3,
+                    onSelectStorageMode = viewModel::setStorageMode,
+                    onToggleAutoAppFolder = viewModel::setAutoCreateAppFolder,
+                    onPickCustomFolder = viewModel::setCustomTreeUri
                 )
             } else {
                 LibraryTab(
@@ -324,9 +336,20 @@ private fun DownloadTab(
     onTogglePlaylistMode: (Boolean) -> Unit,
     onFetchInfo: () -> Unit,
     onSelectQuality: (String) -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    onSelectStorageMode: (StorageMode) -> Unit,
+    onToggleAutoAppFolder: (Boolean) -> Unit,
+    onPickCustomFolder: (Uri) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    var showStorageDialog by remember { mutableStateOf(false) }
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            onPickCustomFolder(uri)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -557,6 +580,40 @@ private fun DownloadTab(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MujiColors.PaperBg, RoundedCornerShape(2.dp))
+                        .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                        .clickable(enabled = !state.isDownloading) { showStorageDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "儲存位置",
+                            color = MujiColors.InkSecondary,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = state.storageConfig.displayPath,
+                            color = MujiColors.InkPrimary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "設定",
+                        color = MujiColors.MujiRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(
                     onClick = onDownload,
@@ -607,6 +664,24 @@ private fun DownloadTab(
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    if (showStorageDialog) {
+        StorageLocationDialog(
+            config = state.storageConfig,
+            onDismiss = { showStorageDialog = false },
+            onSelectMode = { mode ->
+                onSelectStorageMode(mode)
+                if (mode != StorageMode.CUSTOM_TREE) {
+                    showStorageDialog = false
+                }
+            },
+            onToggleAutoFolder = onToggleAutoAppFolder,
+            onPickCustomFolder = {
+                showStorageDialog = false
+                folderPicker.launch(null)
+            }
+        )
     }
 }
 
@@ -1523,6 +1598,114 @@ private fun SyncedLyricsPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StorageLocationDialog(
+    config: StorageConfig,
+    onDismiss: () -> Unit,
+    onSelectMode: (StorageMode) -> Unit,
+    onToggleAutoFolder: (Boolean) -> Unit,
+    onPickCustomFolder: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MujiColors.CardBg,
+        title = { Text("設定 MP3 下載位置", color = MujiColors.InkPrimary, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                StorageOptionRow(
+                    title = "App 專屬資料夾（推薦）",
+                    subtitle = "Android/data/.../MujiMp3App，不干擾手機其他資料夾",
+                    selected = config.mode == StorageMode.APP_PRIVATE,
+                    onClick = { onSelectMode(StorageMode.APP_PRIVATE) }
+                )
+                StorageOptionRow(
+                    title = "手機音樂資料夾（自動建同名資料夾）",
+                    subtitle = "建立並存於 Music/MujiMp3App，其他播放器也能掃描",
+                    selected = config.mode == StorageMode.PUBLIC_MUSIC,
+                    onClick = { onSelectMode(StorageMode.PUBLIC_MUSIC) }
+                )
+                StorageOptionRow(
+                    title = "自訂手機資料夾",
+                    subtitle = if (config.customTreeUri != null) config.displayPath else "點擊下方按鈕選擇資料夾",
+                    selected = config.mode == StorageMode.CUSTOM_TREE,
+                    onClick = onPickCustomFolder
+                )
+
+                HorizontalDivider(color = MujiColors.Hairline, thickness = 1.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "自建「MujiMp3App」子資料夾",
+                            color = MujiColors.InkPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "在自訂路徑內自動建立同名資料夾，避免檔案散落",
+                            color = MujiColors.InkMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = config.autoCreateAppFolder,
+                        onCheckedChange = onToggleAutoFolder,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = MujiColors.MujiRed
+                        )
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onPickCustomFolder) {
+                Text("選擇資料夾…", color = MujiColors.MujiRed)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("關閉", color = MujiColors.InkSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun StorageOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                if (selected) MujiColors.MujiRed else MujiColors.Hairline,
+                RoundedCornerShape(2.dp)
+            )
+            .background(if (selected) MujiColors.PaperBg else MujiColors.CardBg, RoundedCornerShape(2.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            colors = RadioButtonDefaults.colors(selectedColor = MujiColors.MujiRed)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = MujiColors.InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = MujiColors.InkMuted, fontSize = 11.sp)
         }
     }
 }
