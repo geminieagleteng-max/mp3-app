@@ -4,15 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>拾音 HIROI — 無印良品風 Android MP3 下載與播放器</title>
-  <meta name="description" content="拾音 HIROI：極簡無印良品風格 Android MP3 播放器與 YouTube 音訊擷取工具。" />
+  <meta name="description" content="拾音 HIROI：極簡無印良品風格 Android MP3 播放器與 YouTube 音訊擷取工具。支援播放清單批次下載、動態同步歌詞、環境白噪音混音。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Noto+Sans+TC:wght@300;400;500;600&display=swap" rel="stylesheet" />
   <style>
     :root {
       --paper: #F7F6F2;
+      --paper-deep: #EFECE4;
       --card: #FFFFFF;
-      --subtle: #F1EFE9;
+      --subtle: #F2F0EA;
       --hairline: #E5E2DA;
       --strong: #CFC9BC;
       --ink: #2C2B28;
@@ -20,7 +21,8 @@
       --muted: #9E9A90;
       --red: #7F0019;
       --red-hover: #630014;
-      --red-soft: rgba(127, 0, 25, 0.07);
+      --red-soft: rgba(127, 0, 25, 0.06);
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -30,63 +32,37 @@
       background-color: var(--paper);
       color: var(--ink);
       font-family: "Noto Sans TC", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-      line-height: 1.7;
+      line-height: 1.75;
       -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
     }
 
-    .container {
-      max-width: 1020px;
-      margin: 0 auto;
-      padding: 0 24px;
-    }
-
-    /* Scroll Reveal */
-    .reveal {
-      opacity: 0;
-      transform: translateY(28px);
-      transition: opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
-                  transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .reveal.visible {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    /* Side Chapter Dots */
-    .chapter-nav {
+    /* Subtle MUJI Washi Paper Grain */
+    body::before {
+      content: "";
       position: fixed;
-      right: 20px;
-      top: 50%;
-      transform: translateY(-50%);
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      z-index: 30;
-    }
-    .chapter-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      border: 1px solid var(--strong);
-      background: transparent;
-      cursor: pointer;
-      transition: all 0.25s ease;
-    }
-    .chapter-dot.active {
-      background: var(--red);
-      border-color: var(--red);
-      transform: scale(1.35);
+      inset: 0;
+      pointer-events: none;
+      z-index: 999;
+      opacity: 0.028;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
     }
 
-    /* Top Nav */
+    .container {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 0 28px;
+    }
+
+    /* Top Navigation */
     .topbar {
       border-bottom: 1px solid var(--hairline);
-      background-color: rgba(247, 246, 242, 0.92);
-      backdrop-filter: blur(8px);
+      background-color: rgba(247, 246, 242, 0.9);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       position: sticky;
       top: 0;
-      z-index: 25;
+      z-index: 50;
     }
     .topbar-inner {
       display: flex;
@@ -101,46 +77,80 @@
       text-decoration: none;
       color: var(--ink);
     }
-    .brand-title { font-size: 17px; font-weight: 500; letter-spacing: 0.1em; }
-    .brand-sub { font-size: 10px; letter-spacing: 0.16em; color: var(--muted); }
-    .nav-links { display: flex; align-items: center; gap: 22px; font-size: 13px; }
-    .nav-links a { color: var(--ink-2); text-decoration: none; transition: color 0.15s; }
+    .brand-title { font-size: 16px; font-weight: 500; letter-spacing: 0.14em; }
+    .brand-sub { font-size: 10px; letter-spacing: 0.2em; color: var(--muted); }
+    .nav-links { display: flex; align-items: center; gap: 24px; font-size: 13px; }
+    .nav-links a { color: var(--ink-2); text-decoration: none; transition: color 0.2s; letter-spacing: 0.04em; }
     .nav-links a:hover { color: var(--ink); }
-
-    /* Hero */
-    .hero {
-      min-height: calc(100vh - 60px);
-      padding: 48px 0 64px;
-      display: grid;
-      grid-template-columns: 1.05fr 0.95fr;
-      gap: 48px;
-      align-items: center;
-      border-bottom: 1px solid var(--hairline);
-    }
-    .badge {
-      display: inline-block;
-      background-color: var(--red);
-      color: #fff;
-      font-size: 11px;
-      letter-spacing: 0.12em;
-      padding: 3px 9px;
-      border-radius: 3px;
-      margin-bottom: 16px;
-    }
-    .hero h1 {
-      font-size: 38px;
+    .nav-dl {
+      background: var(--red);
+      color: #fff !important;
+      padding: 6px 14px;
+      border-radius: 4px;
+      font-size: 12px;
       font-weight: 500;
       letter-spacing: 0.06em;
-      line-height: 1.3;
-      margin-bottom: 14px;
+      transition: background 0.2s !important;
+    }
+    .nav-dl:hover { background: var(--red-hover) !important; }
+
+    /* Hero Intro */
+    .hero {
+      min-height: calc(92vh - 60px);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 72px 0 56px;
+      border-bottom: 1px solid var(--hairline);
+      position: relative;
+    }
+    .hero-seal {
+      width: 68px;
+      height: 68px;
+      margin-bottom: 24px;
+      animation: heroFloat 5s ease-in-out infinite;
+    }
+    @keyframes heroFloat {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-4px); }
+    }
+    .hero-tag {
+      display: inline-block;
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      color: var(--red);
+      border: 1px solid rgba(127, 0, 25, 0.28);
+      background: var(--red-soft);
+      padding: 4px 12px;
+      border-radius: 3px;
+      margin-bottom: 20px;
+    }
+    .hero h1 {
+      font-size: clamp(32px, 5vw, 46px);
+      font-weight: 400;
+      letter-spacing: 0.08em;
+      line-height: 1.32;
+      margin-bottom: 18px;
+    }
+    .hero h1 strong {
+      font-weight: 500;
     }
     .hero p {
       font-size: 15px;
       color: var(--ink-2);
-      margin-bottom: 26px;
-      max-width: 450px;
+      max-width: 520px;
+      margin: 0 auto 32px;
+      letter-spacing: 0.03em;
     }
-    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 16px;
+    }
     .btn-primary {
       display: inline-flex;
       align-items: center;
@@ -151,11 +161,9 @@
       font-size: 14px;
       font-weight: 500;
       letter-spacing: 0.08em;
-      padding: 13px 24px;
-      border-radius: 6px;
-      border: none;
-      cursor: pointer;
-      transition: background-color 0.18s, transform 0.15s;
+      padding: 14px 28px;
+      border-radius: 5px;
+      transition: background-color 0.2s, transform 0.2s;
     }
     .btn-primary:hover { background-color: var(--red-hover); transform: translateY(-1px); }
     .btn-secondary {
@@ -165,473 +173,885 @@
       color: var(--ink);
       text-decoration: none;
       font-size: 13px;
-      padding: 12px 18px;
-      border-radius: 6px;
-      background: transparent;
-      cursor: pointer;
-      transition: background-color 0.15s;
+      letter-spacing: 0.06em;
+      padding: 13px 22px;
+      border-radius: 5px;
+      background: var(--card);
+      transition: background-color 0.2s;
     }
     .btn-secondary:hover { background-color: var(--subtle); }
-    .meta-note { margin-top: 14px; font-size: 12px; color: var(--muted); }
+    .hero-meta {
+      font-size: 12px;
+      color: var(--muted);
+      letter-spacing: 0.05em;
+    }
+    .scroll-cue {
+      margin-top: 52px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: 0.18em;
+    }
+    .scroll-line {
+      width: 1px;
+      height: 40px;
+      background: var(--hairline);
+      position: relative;
+      overflow: hidden;
+    }
+    .scroll-line::after {
+      content: "";
+      position: absolute;
+      top: -100%;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--red);
+      animation: scrollDrop 2s var(--ease-out) infinite;
+    }
+    @keyframes scrollDrop {
+      0% { top: -100%; }
+      60%, 100% { top: 100%; }
+    }
 
-    /* Interactive Phone Simulator */
-    .phone-wrap {
+    /* ==========================================
+       SCROLLYTELLING ONE-TAKE THEATER
+       ========================================== */
+    .theater-wrap {
+      position: relative;
+      border-bottom: 1px solid var(--hairline);
+    }
+    .theater-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 56px;
+      align-items: start;
+    }
+
+    /* Left Narrative Chapters */
+    .story-column {
+      padding: 12vh 0 18vh;
+    }
+    .story-step {
+      min-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 32px 0;
+      opacity: 0.22;
+      transform: translateY(16px);
+      transition: opacity 0.6s var(--ease-out), transform 0.6s var(--ease-out);
+    }
+    .story-step.active {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .step-eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+      letter-spacing: 0.18em;
+      color: var(--red);
+      font-weight: 500;
+      margin-bottom: 14px;
+    }
+    .step-eyebrow::before {
+      content: "";
+      width: 22px;
+      height: 1px;
+      background: var(--red);
+    }
+    .story-step h2 {
+      font-size: 28px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      line-height: 1.38;
+      margin-bottom: 16px;
+    }
+    .story-step p {
+      font-size: 15px;
+      color: var(--ink-2);
+      max-width: 420px;
+      margin-bottom: 22px;
+    }
+    .step-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .step-tag {
+      font-size: 11px;
+      color: var(--ink-2);
+      background: var(--card);
+      border: 1px solid var(--hairline);
+      padding: 4px 10px;
+      border-radius: 3px;
+      letter-spacing: 0.04em;
+    }
+
+    /* Right Sticky Phone Stage */
+    .stage-column {
+      position: sticky;
+      top: 60px;
+      height: calc(100vh - 60px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .stage-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 22px;
+    }
+
+    /* Ambient Rain Backdrop behind Phone (Scene 04) */
+    .ambient-aura {
+      position: absolute;
+      inset: -36px;
+      border-radius: 36px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.8s ease;
+      overflow: hidden;
+    }
+    .ambient-aura.show { opacity: 1; }
+    .rain-line {
+      position: absolute;
+      top: -40px;
+      width: 1px;
+      height: 34px;
+      background: linear-gradient(to bottom, transparent, rgba(127, 0, 25, 0.22));
+      animation: rainFall 1.8s linear infinite;
+    }
+    @keyframes rainFall {
+      0% { transform: translateY(-20px); opacity: 0; }
+      20% { opacity: 1; }
+      100% { transform: translateY(620px); opacity: 0; }
+    }
+
+    /* Scene Progress Rail next to Phone */
+    .scene-rail {
       display: flex;
       flex-direction: column;
       align-items: center;
       gap: 10px;
     }
-    .sim-hint {
-      font-size: 11px;
-      color: var(--red);
-      letter-spacing: 0.08em;
-      display: flex;
-      align-items: center;
-      gap: 6px;
+    .rail-num {
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      transition: color 0.3s;
     }
-    .pulse-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
+    .rail-num.active { color: var(--red); font-weight: 600; }
+    .rail-line {
+      width: 1px;
+      height: 28px;
+      background: var(--hairline);
+      position: relative;
+      overflow: hidden;
+    }
+    .rail-line-fill {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 0%;
       background: var(--red);
-      animation: pulse 1.6s infinite;
-    }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.35; transform: scale(0.8); }
+      transition: height 0.4s var(--ease-out);
     }
 
+    /* Pure Non-Interactive Phone Frame */
     .phone-frame {
-      width: 310px;
+      width: 306px;
       background: var(--card);
       border: 1px solid var(--strong);
-      border-radius: 26px;
+      border-radius: 30px;
       padding: 12px;
-      box-shadow: 0 20px 50px rgba(44, 43, 40, 0.06);
+      box-shadow: 0 24px 60px rgba(44, 43, 40, 0.07);
+      pointer-events: none;
+      user-select: none;
+      position: relative;
+      z-index: 2;
     }
     .phone-screen {
       background: var(--paper);
       border: 1px solid var(--hairline);
-      border-radius: 18px;
-      height: 520px;
+      border-radius: 20px;
+      height: 540px;
       position: relative;
       overflow: hidden;
+    }
+
+    /* Shared App Topbar inside Phone */
+    .p-status {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 16px 4px;
+      font-size: 9px;
+      color: var(--muted);
+      letter-spacing: 0.06em;
+    }
+    .p-appbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 14px 10px;
+    }
+    .p-logo-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .p-logo-sub { font-size: 8px; color: var(--muted); letter-spacing: 0.14em; }
+    .p-pill-badge {
+      font-size: 9px;
+      padding: 2px 7px;
+      border-radius: 3px;
+      border: 1px solid var(--hairline);
+      color: var(--ink-2);
+      background: var(--card);
+      transition: all 0.3s;
+    }
+    .p-pill-badge.lit {
+      border-color: var(--red);
+      color: var(--red);
+      background: var(--red-soft);
+    }
+
+    .p-tabs {
+      display: flex;
+      margin: 0 14px 12px;
+      border: 1px solid var(--hairline);
+      border-radius: 3px;
+      background: var(--card);
+    }
+    .p-tab {
+      flex: 1;
+      text-align: center;
+      font-size: 10.5px;
+      padding: 6px 0;
+      color: var(--ink-2);
+      position: relative;
+      transition: color 0.3s;
+    }
+    .p-tab.active {
+      color: var(--red);
+      font-weight: 500;
+    }
+    .p-tab.active::after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--red);
+    }
+
+    /* Scene Layers */
+    .p-scene {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.55s var(--ease-out), visibility 0.55s;
       display: flex;
       flex-direction: column;
     }
+    .p-scene.active {
+      opacity: 1;
+      visibility: visible;
+    }
 
-    /* Sim Header & Tabs */
-    .sim-header {
+    /* ---- SCENE 01: Splash -> Library ---- */
+    .s1-splash {
+      position: absolute;
+      inset: 0;
+      background: var(--paper);
       display: flex;
+      flex-direction: column;
       align-items: center;
-      justify-content: space-between;
-      padding: 12px 14px 8px;
+      justify-content: center;
+      z-index: 5;
+      transition: opacity 0.6s var(--ease-out);
     }
-    .sim-brand { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
-    .sim-ambient-btn {
-      border: 1px solid var(--hairline);
-      background: var(--card);
-      color: var(--ink-2);
-      font-size: 10px;
-      padding: 3px 8px;
-      border-radius: 3px;
-      cursor: pointer;
-      font-family: inherit;
+    .s1-splash.hide { opacity: 0; }
+    .s1-seal-rect {
+      stroke-dasharray: 280;
+      stroke-dashoffset: 280;
+      transition: stroke-dashoffset 0.9s var(--ease-out);
     }
-    .sim-ambient-btn.active { border-color: var(--red); color: var(--red); }
-
-    .sim-tabs {
-      display: flex;
-      margin: 0 14px 10px;
-      border: 1px solid var(--hairline);
-      border-radius: 3px;
-      background: var(--card);
+    .s1-splash.draw .s1-seal-rect { stroke-dashoffset: 0; }
+    .s1-tri {
+      opacity: 0;
+      transform: scale(0.75);
+      transform-origin: center;
+      transition: opacity 0.45s ease 0.45s, transform 0.45s var(--ease-out) 0.45s;
     }
-    .sim-tab {
-      flex: 1;
+    .s1-splash.draw .s1-tri { opacity: 1; transform: scale(1); }
+    .s1-brand-txt {
+      margin-top: 14px;
       text-align: center;
-      font-size: 11px;
-      padding: 7px 0;
-      cursor: pointer;
-      color: var(--ink-2);
-      border: none;
-      background: transparent;
-      font-family: inherit;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: all 0.45s var(--ease-out) 0.65s;
     }
-    .sim-tab.active {
-      color: var(--red);
-      font-weight: 500;
-      box-shadow: inset 0 -2px 0 var(--red);
-    }
+    .s1-splash.draw .s1-brand-txt { opacity: 1; transform: translateY(0); }
 
-    .sim-body { flex: 1; overflow-y: auto; padding: 0 14px 14px; }
-    .sim-track-list {
+    .p-chips {
+      display: flex;
+      gap: 6px;
+      padding: 0 14px 10px;
+    }
+    .p-chip {
+      font-size: 9.5px;
+      padding: 4px 8px;
+      border: 1px solid var(--hairline);
+      border-radius: 3px;
+      color: var(--ink-2);
+      background: var(--paper);
+      transition: all 0.3s;
+    }
+    .p-chip.active {
+      border-color: var(--red);
+      color: var(--red);
+      background: var(--card);
+    }
+    .p-list-card {
+      margin: 0 14px;
       background: var(--card);
       border: 1px solid var(--hairline);
       border-radius: 4px;
+      overflow: hidden;
     }
-    .sim-track {
+    .p-track-row {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 10px 12px;
+      padding: 10px 11px;
       border-bottom: 1px solid var(--hairline);
-      cursor: pointer;
-      transition: background 0.15s;
+      transition: background 0.3s;
     }
-    .sim-track:last-child { border-bottom: none; }
-    .sim-track:hover { background: var(--subtle); }
-    .sim-track.active { background: var(--paper); }
-    .sim-thumb {
+    .p-track-row:last-child { border-bottom: none; }
+    .p-track-row.hi { background: var(--paper); }
+    .p-mini-art {
       width: 34px;
       height: 34px;
       border-radius: 3px;
       border: 1px solid var(--hairline);
-      background: var(--paper);
+      background: var(--subtle);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 12px;
+      font-size: 11px;
       color: var(--red);
       flex-shrink: 0;
     }
-    .sim-track-meta { flex: 1; min-width: 0; text-align: left; }
-    .sim-track-title {
-      font-size: 12px;
-      font-weight: 500;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .sim-track.active .sim-track-title { color: var(--red); }
-    .sim-track-sub { font-size: 10px; color: var(--muted); }
+    .p-track-row.hi .p-mini-art { border-color: var(--red); }
+    .p-t-title { font-size: 11.5px; font-weight: 500; color: var(--ink); }
+    .p-track-row.hi .p-t-title { color: var(--red); }
+    .p-t-sub { font-size: 9.5px; color: var(--muted); }
 
-    /* Sim Download View */
-    .sim-dl-card {
+    /* ---- SCENE 02: Share Toast -> Batch Playlist Download ---- */
+    .s2-toast {
+      position: absolute;
+      top: 34px;
+      left: 16px;
+      right: 16px;
+      background: var(--ink);
+      color: #fff;
+      font-size: 10px;
+      padding: 8px 12px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      transform: translateY(-60px);
+      opacity: 0;
+      transition: all 0.45s var(--ease-out);
+      z-index: 6;
+    }
+    .s2-toast.show { transform: translateY(0); opacity: 1; }
+    .s2-card {
+      margin: 0 14px;
       background: var(--card);
       border: 1px solid var(--hairline);
       border-radius: 4px;
-      padding: 14px;
+      padding: 13px;
     }
-    .sim-input {
-      width: 100%;
+    .s2-url-box {
       border: 1px solid var(--strong);
       border-radius: 3px;
-      padding: 8px 10px;
-      font-size: 11px;
-      font-family: inherit;
-      margin-bottom: 10px;
-      background: #fff;
+      padding: 7px 9px;
+      font-size: 10px;
       color: var(--ink);
+      background: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin: 5px 0 10px;
     }
-    .sim-dl-btn {
-      width: 100%;
-      background: var(--red);
-      color: #fff;
-      border: none;
+    .s2-mode-row {
+      display: flex;
+      border: 1px solid var(--hairline);
       border-radius: 3px;
-      padding: 9px;
-      font-size: 12px;
-      cursor: pointer;
-      font-family: inherit;
+      margin-bottom: 10px;
+      overflow: hidden;
     }
-    .sim-dl-progress {
-      margin-top: 10px;
-      display: none;
+    .s2-mode-cell {
+      flex: 1;
+      text-align: center;
+      font-size: 9.5px;
+      padding: 5px 0;
+      background: var(--paper);
+      color: var(--ink-2);
     }
-    .sim-dl-progress.show { display: block; }
-    .sim-p-track { height: 3px; background: var(--hairline); border-radius: 2px; overflow: hidden; margin-top: 4px; }
-    .sim-p-fill { height: 100%; width: 0%; background: var(--red); transition: width 0.2s; }
-
-    /* Sim Mini Player */
-    .sim-mini {
-      border-top: 1px solid var(--hairline);
-      background: var(--card);
-      padding: 8px 12px;
+    .s2-mode-cell.active { background: #fff; color: var(--red); font-weight: 500; }
+    .s2-preview {
+      display: flex;
+      gap: 9px;
+      align-items: center;
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      border-radius: 3px;
+      padding: 8px;
+      margin-bottom: 10px;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: all 0.4s var(--ease-out);
+    }
+    .s2-preview.show { opacity: 1; transform: translateY(0); }
+    .s2-thumb {
+      width: 52px;
+      height: 34px;
+      border-radius: 2px;
+      background: linear-gradient(135deg, #dfd9ce, #c5bdb0);
       display: flex;
       align-items: center;
-      gap: 10px;
-      cursor: pointer;
+      justify-content: center;
+      font-size: 9px;
+      color: var(--ink);
+      flex-shrink: 0;
     }
-    .sim-mini-btn {
-      border: none;
-      background: transparent;
-      color: var(--red);
-      font-size: 15px;
-      cursor: pointer;
+    .s2-folder-row {
+      display: flex;
+      justify-content: space-between;
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      border-radius: 3px;
+      padding: 6px 9px;
+      font-size: 9.5px;
+      margin-bottom: 10px;
+    }
+    .s2-btn {
+      background: var(--red);
+      color: #fff;
+      text-align: center;
+      font-size: 11px;
+      padding: 8px;
+      border-radius: 3px;
+      letter-spacing: 0.06em;
+    }
+    .s2-prog-wrap { margin-top: 10px; }
+    .s2-prog-bar {
+      height: 3px;
+      background: var(--hairline);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-top: 5px;
+    }
+    .s2-prog-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--red);
+      transition: width 0.35s linear;
     }
 
-    /* Full Player Overlay inside Phone */
-    .sim-full-player {
+    /* ---- SCENE 03 & 04: Full-Screen Player ---- */
+    .p-full-sheet {
       position: absolute;
       inset: 0;
       background: var(--paper);
-      padding: 14px 16px;
+      padding: 28px 18px 16px;
       display: flex;
       flex-direction: column;
-      transform: translateY(100%);
-      transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
-      z-index: 10;
     }
-    .sim-full-player.open { transform: translateY(0); }
-    .sim-fp-top {
+    .pf-top {
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 12px;
     }
-    .sim-seg {
+    .pf-seg {
       display: flex;
       border: 1px solid var(--hairline);
       border-radius: 3px;
       overflow: hidden;
     }
-    .sim-seg button {
-      border: none;
-      background: var(--paper);
-      padding: 3px 10px;
+    .pf-seg span {
       font-size: 10px;
-      cursor: pointer;
+      padding: 3px 10px;
       color: var(--ink-2);
-      font-family: inherit;
+      background: var(--paper);
+      transition: all 0.3s;
     }
-    .sim-seg button.active { background: var(--card); color: var(--red); font-weight: 500; }
-    .sim-collapse {
-      border: none;
-      background: transparent;
-      font-size: 11px;
-      color: var(--ink-2);
-      cursor: pointer;
-      font-family: inherit;
+    .pf-seg span.active {
+      background: var(--card);
+      color: var(--red);
+      font-weight: 500;
     }
-    .sim-fp-center {
+    .pf-center {
       flex: 1;
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
       min-height: 0;
     }
-    .sim-big-cover {
-      width: 150px;
-      height: 150px;
+    .pf-cover-card {
+      width: 168px;
+      height: 168px;
       background: var(--card);
-      border: 1px solid var(--hairline);
-      border-radius: 6px;
+      border: 1px solid var(--red);
+      border-radius: 4px;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
+      gap: 8px;
+      transition: opacity 0.45s ease, transform 0.45s var(--ease-out);
     }
-    .sim-lyrics-box {
-      width: 100%;
-      height: 100%;
+    .pf-cover-card.hide {
+      opacity: 0;
+      transform: scale(0.94);
+      position: absolute;
+    }
+    .pf-lyrics-card {
+      position: absolute;
+      inset: 4px 0;
       background: var(--card);
       border: 1px solid var(--hairline);
       border-radius: 4px;
-      padding: 12px 10px;
-      overflow-y: auto;
+      padding: 16px 12px;
+      overflow: hidden;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.45s ease, transform 0.45s var(--ease-out);
+    }
+    .pf-lyrics-card.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .pf-lyrics-track {
+      transition: transform 0.55s var(--ease-out);
       text-align: center;
     }
-    .sim-lyric-line {
+    .pf-lrc-line {
       font-size: 11px;
-      color: var(--ink-2);
-      padding: 5px 4px;
-      cursor: pointer;
-      transition: all 0.2s;
+      color: var(--muted);
+      padding: 7px 4px;
+      transition: all 0.35s ease;
     }
-    .sim-lyric-line.active {
+    .pf-lrc-line.active {
       color: var(--red);
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 500;
+      transform: scale(1.03);
     }
 
-    .sim-wave {
+    .pf-wave {
       display: flex;
       justify-content: space-between;
       align-items: center;
       height: 18px;
-      margin: 8px 0;
+      margin: 10px 0;
     }
-    .sim-wave span {
+    .pf-wave i {
+      display: block;
       width: 2px;
-      height: 3px;
-      background: var(--hairline);
+      height: 4px;
+      background: rgba(127, 0, 25, 0.72);
       border-radius: 1px;
-      transition: height 0.14s ease, background-color 0.2s;
+      transition: height 0.16s ease;
     }
-    .sim-wave.playing span { background: rgba(127, 0, 25, 0.72); }
-
-    .sim-fp-meta {
+    .pf-title-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 8px;
     }
-    .sim-heart {
-      border: none;
-      background: transparent;
-      font-size: 16px;
-      cursor: pointer;
-      color: var(--muted);
-      transition: transform 0.15s;
+    .pf-heart {
+      color: var(--red);
+      font-size: 15px;
     }
-    .sim-heart.liked { color: var(--red); transform: scale(1.15); }
-
-    .sim-slider { width: 100%; accent-color: var(--red); cursor: pointer; }
-    .sim-time-row {
+    .pf-bar {
+      height: 3px;
+      background: var(--hairline);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-bottom: 4px;
+    }
+    .pf-bar-fill {
+      height: 100%;
+      width: 38%;
+      background: var(--red);
+      transition: width 0.3s linear;
+    }
+    .pf-times {
       display: flex;
       justify-content: space-between;
-      font-size: 10px;
+      font-size: 9.5px;
       color: var(--muted);
-      margin-bottom: 8px;
+      margin-bottom: 10px;
+      font-variant-numeric: tabular-nums;
     }
-    .sim-transport {
+    .pf-row-1 {
       display: flex;
       justify-content: space-evenly;
       align-items: center;
       margin-bottom: 8px;
-    }
-    .sim-icon-btn {
-      border: none;
-      background: transparent;
-      font-size: 14px;
+      font-size: 12px;
       color: var(--ink);
-      cursor: pointer;
-      padding: 4px;
     }
-    .sim-play-square {
-      width: 40px;
-      height: 40px;
+    .pf-play-box {
+      width: 42px;
+      height: 42px;
       background: var(--red);
       color: #fff;
-      border: none;
       border-radius: 8px;
-      font-size: 15px;
-      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
     }
-    .sim-speed-row {
+    .pf-row-2 {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pf-speeds {
+      flex: 1;
       display: flex;
       border: 1px solid var(--hairline);
-      border-radius: 4px;
+      border-radius: 3px;
       overflow: hidden;
     }
-    .sim-speed-btn {
+    .pf-speeds span {
       flex: 1;
-      border: none;
-      background: var(--paper);
-      font-size: 10px;
-      padding: 5px 0;
+      text-align: center;
+      font-size: 9px;
+      padding: 4px 0;
       color: var(--ink-2);
-      cursor: pointer;
+      background: var(--paper);
     }
-    .sim-speed-btn.active { background: var(--card); color: var(--red); font-weight: 500; }
+    .pf-speeds span.active {
+      background: var(--card);
+      color: var(--red);
+      font-weight: 500;
+    }
 
-    /* Ambient Interactive Strip */
-    .ambient-bar {
-      margin-top: 10px;
+    /* ---- SCENE 04: Ambient Sound Mixer Modal Overlay ---- */
+    .s4-modal {
+      position: absolute;
+      inset: 0;
+      background: rgba(44, 43, 40, 0.18);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .s4-dialog {
+      width: 100%;
       background: var(--card);
       border: 1px solid var(--hairline);
-      border-radius: 4px;
-      padding: 10px 12px;
-      display: none;
+      border-radius: 6px;
+      padding: 16px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.08);
     }
-    .ambient-bar.open { display: block; }
-    .ambient-pills { display: flex; gap: 6px; margin-top: 6px; }
-    .ambient-pill {
-      flex: 1;
+    .s4-pills {
+      display: flex;
       border: 1px solid var(--hairline);
-      background: var(--paper);
-      font-size: 10px;
-      padding: 5px 0;
       border-radius: 3px;
-      cursor: pointer;
-      font-family: inherit;
+      overflow: hidden;
+      margin: 10px 0 12px;
     }
-    .ambient-pill.active { border-color: var(--red); color: var(--red); background: #fff; font-weight: 500; }
+    .s4-pill {
+      flex: 1;
+      text-align: center;
+      font-size: 10.5px;
+      padding: 7px 0;
+      background: var(--paper);
+      color: var(--ink-2);
+      border-right: 1px solid var(--hairline);
+      transition: all 0.35s;
+    }
+    .s4-pill:last-child { border-right: none; }
+    .s4-pill.active {
+      background: var(--card);
+      color: var(--red);
+      font-weight: 500;
+      box-shadow: inset 0 -2px 0 var(--red);
+    }
+    .s4-vol-track {
+      height: 4px;
+      background: var(--hairline);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .s4-vol-fill {
+      height: 100%;
+      width: 35%;
+      background: var(--red);
+      transition: width 0.6s var(--ease-out);
+    }
 
-    /* Horizontal Carousel Section */
+    /* Specifications & Install Sections */
     .section {
-      padding: 72px 0;
+      padding: 80px 0;
       border-bottom: 1px solid var(--hairline);
     }
     .section-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      margin-bottom: 28px;
-      gap: 16px;
+      margin-bottom: 36px;
     }
-    .section-code { font-size: 11px; letter-spacing: 0.14em; color: var(--muted); margin-bottom: 6px; }
-    .section-title { font-size: 24px; font-weight: 500; letter-spacing: 0.04em; }
-
-    .carousel-controls { display: flex; gap: 8px; }
-    .carousel-btn {
-      width: 36px;
-      height: 36px;
-      border: 1px solid var(--strong);
-      background: var(--card);
-      border-radius: 4px;
-      cursor: pointer;
-      color: var(--ink);
-      font-size: 15px;
-      transition: background 0.15s;
+    .section-code {
+      font-size: 11px;
+      letter-spacing: 0.18em;
+      color: var(--muted);
+      margin-bottom: 6px;
     }
-    .carousel-btn:hover { background: var(--subtle); }
-
-    .carousel-track {
-      display: flex;
-      gap: 18px;
-      overflow-x: auto;
-      scroll-snap-type: x mandatory;
-      scroll-behavior: smooth;
-      padding-bottom: 12px;
-      scrollbar-width: none;
+    .section-title {
+      font-size: 24px;
+      font-weight: 500;
+      letter-spacing: 0.05em;
     }
-    .carousel-track::-webkit-scrollbar { display: none; }
 
-    .feature-slide {
-      flex: 0 0 300px;
-      scroll-snap-align: start;
+    /* MUJI Product Label Spec Table */
+    .spec-table {
       background: var(--card);
       border: 1px solid var(--hairline);
-      border-radius: 6px;
-      padding: 26px 22px;
-      transition: transform 0.2s ease, border-color 0.2s ease;
+      border-radius: 4px;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
     }
-    .feature-slide:hover { transform: translateY(-3px); border-color: var(--strong); }
-    .feature-num { font-size: 11px; letter-spacing: 0.12em; color: var(--red); font-weight: 500; margin-bottom: 10px; }
-    .feature-slide h3 { font-size: 16px; font-weight: 500; margin-bottom: 10px; }
-    .feature-slide p { font-size: 13px; color: var(--ink-2); }
+    .spec-cell {
+      padding: 18px 22px;
+      border-bottom: 1px solid var(--hairline);
+      border-right: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .spec-cell:nth-child(2n) { border-right: none; }
+    .spec-cell:nth-last-child(-n+2) { border-bottom: none; }
+    .spec-k { font-size: 11px; color: var(--muted); letter-spacing: 0.08em; }
+    .spec-v { font-size: 14px; color: var(--ink); font-weight: 500; }
 
     /* Install Steps */
-    .steps-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+      margin-bottom: 44px;
+    }
     .step-card {
       background: var(--card);
       border: 1px solid var(--hairline);
-      border-radius: 6px;
+      border-radius: 4px;
       padding: 24px;
     }
-    .step-label { font-size: 11px; color: var(--red); letter-spacing: 0.1em; margin-bottom: 8px; }
+    .step-num {
+      font-size: 11px;
+      color: var(--red);
+      letter-spacing: 0.14em;
+      font-weight: 500;
+      margin-bottom: 8px;
+    }
     .step-card h4 { font-size: 15px; font-weight: 500; margin-bottom: 8px; }
     .step-card p { font-size: 13px; color: var(--ink-2); }
 
-    footer { padding: 40px 0 56px; text-align: center; font-size: 12px; color: var(--muted); }
-    footer a { color: var(--ink-2); text-decoration: none; }
+    .closing-banner {
+      background: var(--card);
+      border: 1px solid var(--hairline);
+      border-radius: 6px;
+      padding: 36px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
 
-    @media (max-width: 820px) {
-      .hero { grid-template-columns: 1fr; min-height: auto; padding: 36px 0 48px; }
+    footer {
+      padding: 40px 0 56px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+    footer a { color: var(--ink-2); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+
+    /* Responsive Mobile Scrollytelling */
+    @media (max-width: 860px) {
+      .nav-links a:not(.nav-dl) { display: none; }
+      .theater-grid {
+        display: block;
+      }
+      .stage-column {
+        position: sticky;
+        top: 64px;
+        height: auto;
+        padding: 12px 0;
+        z-index: 20;
+        background: linear-gradient(to bottom, var(--paper) 88%, rgba(247, 246, 242, 0));
+      }
+      .phone-frame {
+        width: 248px;
+        border-radius: 24px;
+        padding: 9px;
+      }
+      .phone-screen {
+        height: 410px;
+        border-radius: 16px;
+      }
+      .pf-cover-card { width: 120px; height: 120px; }
+      .story-column {
+        padding: 4vh 0 10vh;
+        position: relative;
+        z-index: 25;
+        pointer-events: none;
+      }
+      .story-step {
+        min-height: 68vh;
+        justify-content: flex-end;
+      }
+      .story-step-inner {
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(8px);
+        border: 1px solid var(--hairline);
+        border-radius: 6px;
+        padding: 20px;
+        box-shadow: 0 10px 28px rgba(44, 43, 40, 0.06);
+      }
+      .story-step h2 { font-size: 21px; }
+      .story-step p { font-size: 13.5px; margin-bottom: 14px; }
+      .spec-table { grid-template-columns: 1fr; }
+      .spec-cell { border-right: none !important; border-bottom: 1px solid var(--hairline) !important; }
+      .spec-cell:last-child { border-bottom: none !important; }
       .steps-grid { grid-template-columns: 1fr; }
-      .chapter-nav { display: none; }
-      .hero h1 { font-size: 30px; }
     }
   </style>
 </head>
 <body>
-  <div class="chapter-nav" aria-label="頁面章節">
-    <button class="chapter-dot active" data-target="top" title="首頁與互動體驗"></button>
-    <button class="chapter-dot" data-target="features" title="功能滑動介紹"></button>
-    <button class="chapter-dot" data-target="install" title="安裝步驟"></button>
-  </div>
-
   <header class="topbar">
     <div class="container topbar-inner">
       <a href="#top" class="brand">
@@ -643,244 +1063,444 @@
         <span class="brand-sub">HIROI</span>
       </a>
       <nav class="nav-links">
-        <a href="#top">互動預覽</a>
-        <a href="#features">功能滑覽</a>
-        <a href="#install">下載安裝</a>
-        <a href="https://github.com/geminieagleteng-max/mp3-app" target="_blank" rel="noopener">GitHub</a>
+        <a href="#theater">四幕演繹</a>
+        <a href="#specs">機能規格</a>
+        <a href="#install">安裝指南</a>
+        <a class="nav-dl" href="https://github.com/geminieagleteng-max/mp3-app/releases/latest/download/hiroi-mp3.apk">下載 APK</a>
       </nav>
     </div>
   </header>
 
-  <main class="container">
-    <section id="top" class="hero">
-      <div class="reveal">
-        <span class="badge">ANDROID 離線音訊工具</span>
-        <h1>拾音 HIROI<br />把喜歡的聲音，安靜留下。</h1>
-        <p>
-          以無印良品極簡留白美學打造的 Android MP3 下載與播放器。
-          手機直連擷取音訊、內建動態同步歌詞與即時合成環境白噪音，無廣告、純粹專注於聆聽。
-        </p>
-        <div class="cta-row">
-          <a class="btn-primary" href="https://github.com/geminieagleteng-max/mp3-app/releases/latest/download/hiroi-mp3.apk">
-            立即下載 Android APK
-          </a>
-          <a class="btn-secondary" href="#features">滑覽六大特色</a>
-        </div>
-        <div class="meta-note">支援 Android 7.0 以上 · 免費開源 · 免登入一鍵下載</div>
+  <main>
+    <!-- Hero Opening -->
+    <section id="top" class="hero container">
+      <svg class="hero-seal" viewBox="0 0 108 108" fill="none">
+        <path d="M36 14H72Q94 14 94 36V72Q94 94 72 94H36Q14 94 14 72V36Q14 14 36 14Z" stroke="#7F0019" stroke-width="4.5" stroke-linejoin="round" fill="#FFFFFF"/>
+        <path d="M45 36L45 72L73 54Z" fill="#7F0019" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
+      </svg>
+      <span class="hero-tag">NO-BRAND AUDIO UTILITY · ANDROID</span>
+      <h1><strong>拾音 HIROI</strong><br />把喜歡的聲音，安靜留下。</h1>
+      <p>
+        以無印良品極簡留白精神打造的 Android MP3 擷取與離線播放器。
+        沒有廣告與演算法干擾，只有純粹的聲音、同步流動的字句，以及陪伴日常的雨聲與微風。
+      </p>
+      <div class="cta-row">
+        <a class="btn-primary" href="https://github.com/geminieagleteng-max/mp3-app/releases/latest/download/hiroi-mp3.apk">
+          立即下載 Android APK
+        </a>
+        <a class="btn-secondary" href="https://github.com/geminieagleteng-max/mp3-app" target="_blank" rel="noopener">
+          GitHub 開源倉庫
+        </a>
       </div>
+      <div class="hero-meta">Android 7.0+ · 免登入直接下載 · 內建離線轉檔與同步歌詞</div>
 
-      <!-- Interactive Live Phone Simulator -->
-      <div class="phone-wrap reveal">
-        <div class="sim-hint"><span class="pulse-dot"></span> 可直接點擊下方手機畫面操作體驗</div>
-        <div class="phone-frame">
-          <div class="phone-screen">
-            <div class="sim-header">
-              <div class="sim-brand">
-                <svg width="18" height="18" viewBox="0 0 108 108" fill="none">
-                  <path d="M36 16H72Q92 16 92 36V72Q92 92 72 92H36Q16 92 16 72V36Q16 16 36 16Z" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
-                  <path d="M44 37L44 71L72 54Z" fill="#7F0019" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
-                </svg>
-                <span>拾音</span>
-              </div>
-              <button id="sim-ambient-toggle" class="sim-ambient-btn">環境音</button>
-            </div>
+      <div class="scroll-cue" aria-hidden="true">
+        <span>向下滑動・自動演繹四幕體驗</span>
+        <div class="scroll-line"></div>
+      </div>
+    </section>
 
-            <div class="sim-tabs">
-              <button class="sim-tab active" data-sim-tab="library">音樂庫 (3)</button>
-              <button class="sim-tab" data-sim-tab="download">下載 MP3</button>
-            </div>
+    <!-- Scrollytelling One-Take Theater -->
+    <section id="theater" class="theater-wrap">
+      <div class="container theater-grid">
+        <!-- Sticky Phone Stage (Placed first in DOM for mobile sticky top, ordered right on desktop via CSS) -->
+        <div class="stage-column" style="order: 2;">
+          <div class="stage-box">
+            <div id="ambient-aura" class="ambient-aura" aria-hidden="true"></div>
 
-            <div class="sim-body">
-              <div id="sim-view-library">
-                <div class="sim-track-list">
-                  <div class="sim-track active" data-idx="0">
-                    <div class="sim-thumb">♫</div>
-                    <div class="sim-track-meta">
-                      <div class="sim-track-title">如果可以 Red Scarf</div>
-                      <div class="sim-track-sub">韋禮安 WeiBird · 04:34</div>
+            <div class="phone-frame" aria-hidden="true">
+              <div class="phone-screen">
+                <!-- SCENE 01: Opening Animation -> Music Library -->
+                <div id="scene-0" class="p-scene active">
+                  <div class="p-status"><span>20:45</span><span>HIROI AUDIO</span></div>
+                  <div class="p-appbar">
+                    <div class="p-logo-row">
+                      <svg width="16" height="16" viewBox="0 0 108 108" fill="none">
+                        <path d="M36 16H72Q92 16 92 36V72Q92 92 72 92H36Q16 92 16 72V36Q16 16 36 16Z" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
+                        <path d="M44 37L44 71L72 54Z" fill="#7F0019" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
+                      </svg>
+                      <span>拾音</span>
+                      <span class="p-logo-sub">HIROI</span>
+                    </div>
+                    <span class="p-pill-badge">環境音</span>
+                  </div>
+                  <div class="p-tabs">
+                    <div class="p-tab active">音樂庫 (12)</div>
+                    <div class="p-tab">下載 MP3</div>
+                  </div>
+                  <div class="p-chips">
+                    <span id="s1-chip-0" class="p-chip active">全部 (12)</span>
+                    <span id="s1-chip-1" class="p-chip">我的最愛 (5)</span>
+                    <span id="s1-chip-2" class="p-chip">深夜專注 (4)</span>
+                  </div>
+                  <div class="p-list-card">
+                    <div id="s1-row-0" class="p-track-row hi">
+                      <div class="p-mini-art">♫</div>
+                      <div style="flex:1;min-width:0">
+                        <div class="p-t-title">如果可以 Red Scarf</div>
+                        <div class="p-t-sub">韋禮安 WeiBird · 04:34 · 8.4 MB</div>
+                      </div>
+                      <span style="color:var(--red);font-size:12px">♥</span>
+                    </div>
+                    <div id="s1-row-1" class="p-track-row">
+                      <div class="p-mini-art">♫</div>
+                      <div style="flex:1;min-width:0">
+                        <div class="p-t-title">Dive Back In Time</div>
+                        <div class="p-t-sub">時光代理人 · 03:28 · 6.2 MB</div>
+                      </div>
+                      <span style="color:var(--red);font-size:12px">♥</span>
+                    </div>
+                    <div id="s1-row-2" class="p-track-row">
+                      <div class="p-mini-art">♫</div>
+                      <div style="flex:1;min-width:0">
+                        <div class="p-t-title">OverThink</div>
+                        <div class="p-t-sub">飯卡 · 03:12 · 5.8 MB</div>
+                      </div>
+                      <span style="color:var(--muted);font-size:12px">♡</span>
+                    </div>
+                    <div class="p-track-row">
+                      <div class="p-mini-art">♫</div>
+                      <div style="flex:1;min-width:0">
+                        <div class="p-t-title">晴天 Sunny Day</div>
+                        <div class="p-t-sub">周杰倫 · 04:29 · 8.1 MB</div>
+                      </div>
+                      <span style="color:var(--muted);font-size:12px">♡</span>
                     </div>
                   </div>
-                  <div class="sim-track" data-idx="1">
-                    <div class="sim-thumb">♫</div>
-                    <div class="sim-track-meta">
-                      <div class="sim-track-title">Dive Back In Time</div>
-                      <div class="sim-track-sub">時光代理人 · 03:28</div>
-                    </div>
-                  </div>
-                  <div class="sim-track" data-idx="2">
-                    <div class="sim-thumb">♫</div>
-                    <div class="sim-track-meta">
-                      <div class="sim-track-title">OverThink</div>
-                      <div class="sim-track-sub">飯卡 · 03:12</div>
+
+                  <!-- Automated Hiroi Opening Splash -->
+                  <div id="s1-splash" class="s1-splash">
+                    <svg width="64" height="64" viewBox="0 0 108 108" fill="none">
+                      <path class="s1-seal-rect" d="M36 16H72Q92 16 92 36V72Q92 92 72 92H36Q16 92 16 72V36Q16 16 36 16Z" stroke="#7F0019" stroke-width="4.5" stroke-linejoin="round"/>
+                      <g class="s1-tri">
+                        <path d="M45 37L45 71L72 54Z" fill="#7F0019" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
+                      </g>
+                    </svg>
+                    <div class="s1-brand-txt">
+                      <div style="font-size:18px;font-weight:500;letter-spacing:0.22em">拾音</div>
+                      <div style="font-size:9.5px;color:var(--muted);letter-spacing:0.14em;margin-top:3px">HIROI · 拾起喜歡的聲音</div>
                     </div>
                   </div>
                 </div>
 
-                <div id="sim-ambient-bar" class="ambient-bar">
-                  <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--ink-2)">
-                    <span>無印環境白噪音（點擊試聽）</span>
-                    <span id="sim-amb-vol-txt">35%</span>
+                <!-- SCENE 02: Share Import & Batch Playlist Download -->
+                <div id="scene-1" class="p-scene">
+                  <div id="s2-toast" class="s2-toast">
+                    <span>已從 YouTube 分享帶入播放清單</span>
+                    <span style="color:#f3b5c1">拾音</span>
                   </div>
-                  <div class="ambient-pills">
-                    <button class="ambient-pill active" data-amb="none">關閉</button>
-                    <button class="ambient-pill" data-amb="rain">雨聲</button>
-                    <button class="ambient-pill" data-amb="fire">篝火</button>
-                    <button class="ambient-pill" data-amb="wind">夜風</button>
-                  </div>
-                  <input id="sim-amb-vol" type="range" min="0" max="100" value="35" class="sim-slider" style="margin-top:6px" />
-                </div>
-              </div>
-
-              <div id="sim-view-download" style="display:none">
-                <div class="sim-dl-card">
-                  <div style="font-size:11px;color:var(--ink-2);margin-bottom:6px">貼上 YouTube 或播放清單連結</div>
-                  <input id="sim-url" class="sim-input" value="https://www.youtube.com/watch?v=VPxnPF8w7RY" />
-                  <button id="sim-dl-btn" class="sim-dl-btn">模擬下載 MP3</button>
-                  <div id="sim-dl-progress" class="sim-dl-progress">
-                    <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--ink-2)">
-                      <span id="sim-dl-label">正在擷取音訊…</span>
-                      <span id="sim-dl-pct">0%</span>
+                  <div class="p-status"><span>20:46</span><span>DIRECT MP3</span></div>
+                  <div class="p-appbar">
+                    <div class="p-logo-row">
+                      <svg width="16" height="16" viewBox="0 0 108 108" fill="none">
+                        <path d="M36 16H72Q92 16 92 36V72Q92 92 72 92H36Q16 92 16 72V36Q16 16 36 16Z" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
+                        <path d="M44 37L44 71L72 54Z" fill="#7F0019" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
+                      </svg>
+                      <span>拾音</span>
                     </div>
-                    <div class="sim-p-track"><div id="sim-p-fill" class="sim-p-fill"></div></div>
+                    <span class="p-pill-badge">更新引擎</span>
+                  </div>
+                  <div class="p-tabs">
+                    <div class="p-tab">音樂庫 (12)</div>
+                    <div class="p-tab active">下載 MP3</div>
+                  </div>
+
+                  <div class="s2-card">
+                    <div style="font-size:10px;color:var(--ink-2)">影片或播放清單連結</div>
+                    <div class="s2-url-box">https://youtube.com/playlist?list=PL_MujiNight</div>
+                    <div class="s2-mode-row">
+                      <div class="s2-mode-cell active">下載整個播放清單</div>
+                      <div class="s2-mode-cell">僅下載目前影片</div>
+                    </div>
+                    <div id="s2-preview" class="s2-preview show">
+                      <div class="s2-thumb">LIST · 8</div>
+                      <div style="min-width:0">
+                        <div style="font-size:10.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">播放清單：深夜閱讀歌單</div>
+                        <div style="font-size:9px;color:var(--ink-2)">共 8 首曲目 · 自動建立同名歌單</div>
+                      </div>
+                    </div>
+                    <div class="s2-mode-row">
+                      <div class="s2-mode-cell">128k</div>
+                      <div class="s2-mode-cell">192k</div>
+                      <div class="s2-mode-cell active">320 kbps 高音質</div>
+                    </div>
+                    <div class="s2-folder-row">
+                      <span style="color:var(--ink-2)">儲存位置：Music / MujiMp3App</span>
+                      <span style="color:var(--red);font-weight:500">專屬資料夾</span>
+                    </div>
+                    <div id="s2-btn" class="s2-btn">下載 MP3 到手機</div>
+                    <div class="s2-prog-wrap">
+                      <div style="display:flex;justify-content:space-between;font-size:9.5px;color:var(--ink-2)">
+                        <span id="s2-status">正在下載第 3 / 8 首…</span>
+                        <span id="s2-pct">38%</span>
+                      </div>
+                      <div class="s2-prog-bar"><div id="s2-fill" class="s2-prog-fill"></div></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- SCENE 03: Full-Screen Player, 28-Bar Wave & Synced LRC -->
+                <div id="scene-2" class="p-scene">
+                  <div class="p-full-sheet">
+                    <div class="pf-top">
+                      <div class="pf-seg">
+                        <span id="s3-tab-cover">封面</span>
+                        <span id="s3-tab-lyrics" class="active">歌詞</span>
+                      </div>
+                      <div style="font-size:10px;color:var(--ink-2)">定時 · 收合</div>
+                    </div>
+
+                    <div class="pf-center">
+                      <div id="s3-cover" class="pf-cover-card hide">
+                        <svg width="52" height="52" viewBox="0 0 108 108" fill="none">
+                          <path d="M36 16H72Q92 16 92 36V72Q92 92 72 92H36Q16 92 16 72V36Q16 16 36 16Z" stroke="#7F0019" stroke-width="5" stroke-linejoin="round"/>
+                          <path d="M44 37L44 71L72 54Z" fill="#7F0019" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
+                        </svg>
+                        <span style="font-size:9px;color:var(--muted);letter-spacing:0.14em">ALBUM ART</span>
+                      </div>
+                      <div id="s3-lyrics" class="pf-lyrics-card show">
+                        <div id="s3-lrc-track" class="pf-lyrics-track">
+                          <div class="pf-lrc-line">如果可以我想和妳回到那天相遇</div>
+                          <div class="pf-lrc-line">讓時間停止 那一場雨</div>
+                          <div class="pf-lrc-line active">妳的聲音解開了故事的謎語</div>
+                          <div class="pf-lrc-line">落下一萬年的約定</div>
+                          <div class="pf-lrc-line">大樹下的妳 紅色圍巾</div>
+                          <div class="pf-lrc-line">手心裡捧的雨 哭了笑了</div>
+                          <div class="pf-lrc-line">除了妳還是妳</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div id="s3-wave" class="pf-wave"></div>
+
+                    <div class="pf-title-row">
+                      <div>
+                        <div style="font-size:13.5px;font-weight:500">如果可以 Red Scarf</div>
+                        <div style="font-size:10.5px;color:var(--ink-2)">韋禮安 WeiBird</div>
+                      </div>
+                      <span class="pf-heart">♥</span>
+                    </div>
+
+                    <div class="pf-bar"><div id="s3-bar-fill" class="pf-bar-fill"></div></div>
+                    <div class="pf-times"><span id="s3-time">00:21</span><span>04:34</span></div>
+
+                    <div class="pf-row-1">
+                      <span>⏮</span>
+                      <span style="font-size:10px;color:var(--ink-2)">-10s</span>
+                      <div class="pf-play-box">⏸</div>
+                      <span style="font-size:10px;color:var(--ink-2)">+10s</span>
+                      <span>⏭</span>
+                    </div>
+                    <div class="pf-row-2">
+                      <span style="font-size:11px;color:var(--red)">⇄</span>
+                      <div class="pf-speeds">
+                        <span>0.8x</span><span class="active">1.0x</span><span>1.25x</span><span>1.5x</span><span>2.0x</span>
+                      </div>
+                      <span style="font-size:11px;color:var(--red)">↻</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- SCENE 04: Ambient White Noise & Sleep Timer -->
+                <div id="scene-3" class="p-scene">
+                  <div class="p-full-sheet">
+                    <div class="pf-top">
+                      <div class="pf-seg">
+                        <span class="active">封面</span>
+                        <span>歌詞</span>
+                      </div>
+                      <div style="font-size:10px;color:var(--red);font-weight:500">☾ <span id="s4-timer">29:58</span> · 收合</div>
+                    </div>
+                    <div class="pf-center">
+                      <div class="pf-cover-card">
+                        <svg width="48" height="48" viewBox="0 0 108 108" fill="none">
+                          <path d="M36 16H72Q92 16 92 36V72Q92 92 72 92H36Q16 92 16 72V36Q16 16 36 16Z" stroke="#7F0019" stroke-width="5" stroke-linejoin="round"/>
+                          <path d="M44 37L44 71L72 54Z" fill="#7F0019" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
+                        </svg>
+                      </div>
+                    </div>
+                    <div class="pf-title-row">
+                      <div>
+                        <div style="font-size:13px;font-weight:500">深夜專注歌單</div>
+                        <div style="font-size:10px;color:var(--ink-2)">背景混音運作中</div>
+                      </div>
+                      <span class="pf-heart">♥</span>
+                    </div>
+
+                    <!-- Auto-Animated Ambient Mixer Card -->
+                    <div class="s4-modal">
+                      <div class="s4-dialog">
+                        <div style="display:flex;justify-content:space-between;align-items:center">
+                          <span style="font-size:12.5px;font-weight:500">無印環境白噪音混音</span>
+                          <span style="font-size:9.5px;color:var(--red)">即時合成</span>
+                        </div>
+                        <div style="font-size:10px;color:var(--ink-2);margin-top:3px">可單獨開啟，或與 MP3 歌曲同時混播</div>
+                        <div class="s4-pills">
+                          <div class="s4-pill">關閉</div>
+                          <div id="s4-p-rain" class="s4-pill active">雨聲</div>
+                          <div id="s4-p-fire" class="s4-pill">篝火</div>
+                          <div id="s4-p-wind" class="s4-pill">夜風</div>
+                        </div>
+                        <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--ink-2)">
+                          <span id="s4-amb-name">環境音音量（雨聲）</span>
+                          <span id="s4-vol-num">35%</span>
+                        </div>
+                        <div class="s4-vol-track"><div id="s4-vol-fill" class="s4-vol-fill"></div></div>
+                        <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--hairline);display:flex;justify-content:space-between;font-size:10px;color:var(--ink-2)">
+                          <span>睡眠定時器</span>
+                          <span style="color:var(--red);font-weight:500">30 分鐘後自動淡出停止</span>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div id="sim-mini" class="sim-mini">
-              <div class="sim-thumb">♫</div>
-              <div class="sim-track-meta">
-                <div id="sim-mini-title" class="sim-track-title">如果可以 Red Scarf</div>
-                <div id="sim-mini-sub" class="sim-track-sub">點擊展開滿版播放頁</div>
-              </div>
-              <button id="sim-mini-play" class="sim-mini-btn">▶</button>
-            </div>
-
-            <!-- Full-screen Player inside Simulator -->
-            <div id="sim-full-player" class="sim-full-player">
-              <div class="sim-fp-top">
-                <div class="sim-seg">
-                  <button id="sim-mode-cover" class="active">封面</button>
-                  <button id="sim-mode-lyrics">歌詞</button>
-                </div>
-                <button id="sim-fp-close" class="sim-collapse">收合 ▾</button>
-              </div>
-
-              <div class="sim-fp-center">
-                <div id="sim-big-cover" class="sim-big-cover">
-                  <svg width="56" height="56" viewBox="0 0 108 108" fill="none">
-                    <path d="M36 16H72Q92 16 92 36V72Q92 92 72 92H36Q16 92 16 72V36Q16 16 36 16Z" stroke="#7F0019" stroke-width="5" stroke-linejoin="round"/>
-                    <path d="M44 37L44 71L72 54Z" fill="#7F0019" stroke="#7F0019" stroke-width="6" stroke-linejoin="round"/>
-                  </svg>
-                </div>
-                <div id="sim-lyrics-box" class="sim-lyrics-box" style="display:none"></div>
-              </div>
-
-              <div id="sim-wave" class="sim-wave"></div>
-
-              <div class="sim-fp-meta">
-                <div style="min-width:0">
-                  <div id="sim-fp-title" style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">如果可以 Red Scarf</div>
-                  <div id="sim-fp-artist" style="font-size:11px;color:var(--ink-2)">韋禮安 WeiBird</div>
-                </div>
-                <button id="sim-heart" class="sim-heart">♡</button>
-              </div>
-
-              <input id="sim-seek" type="range" min="0" max="40" value="0" class="sim-slider" />
-              <div class="sim-time-row">
-                <span id="sim-cur-time">00:00</span>
-                <span id="sim-tot-time">00:40</span>
-              </div>
-
-              <div class="sim-transport">
-                <button id="sim-prev" class="sim-icon-btn">⏮</button>
-                <button id="sim-rew" class="sim-icon-btn" style="font-size:11px">-10s</button>
-                <button id="sim-fp-play" class="sim-play-square">▶</button>
-                <button id="sim-fwd" class="sim-icon-btn" style="font-size:11px">+10s</button>
-                <button id="sim-next" class="sim-icon-btn">⏭</button>
-              </div>
-
-              <div class="sim-speed-row">
-                <button class="sim-speed-btn" data-spd="0.8">0.8x</button>
-                <button class="sim-speed-btn active" data-spd="1.0">1.0x</button>
-                <button class="sim-speed-btn" data-spd="1.25">1.25x</button>
-                <button class="sim-speed-btn" data-spd="1.5">1.5x</button>
-                <button class="sim-speed-btn" data-spd="2.0">2.0x</button>
-              </div>
+            <!-- Vertical Scene Indicator Rail -->
+            <div class="scene-rail" aria-hidden="true">
+              <span class="rail-num active" data-r="0">01</span>
+              <div class="rail-line"><div class="rail-line-fill" data-rf="0"></div></div>
+              <span class="rail-num" data-r="1">02</span>
+              <div class="rail-line"><div class="rail-line-fill" data-rf="1"></div></div>
+              <span class="rail-num" data-r="2">03</span>
+              <div class="rail-line"><div class="rail-line-fill" data-rf="2"></div></div>
+              <span class="rail-num" data-r="3">04</span>
             </div>
           </div>
         </div>
+
+        <!-- Left Scrolling Story Chapters -->
+        <div class="story-column" style="order: 1;">
+          <article class="story-step active" data-step="0">
+            <div class="story-step-inner">
+              <div class="step-eyebrow">SCENE 01 / OPENING</div>
+              <h2>一筆一畫開啟，<br />直達你的純淨音樂庫。</h2>
+              <p>
+                圓角柔和的臙脂紅方章輕巧描邊後，沒有任何彈窗廣告或繁雜推薦，直接進入預設的「音樂庫」分頁。支援「我的最愛」、自訂歌單分類與歌名歌手編輯。
+              </p>
+              <div class="step-tags">
+                <span class="step-tag">無印開啟動畫</span>
+                <span class="step-tag">預設直達音樂庫</span>
+                <span class="step-tag">自訂歌單與最愛</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="story-step" data-step="1">
+            <div class="story-step-inner">
+              <div class="step-eyebrow">SCENE 02 / CAPTURE</div>
+              <h2>從 YouTube 點擊分享，<br />整份播放清單自動歸檔。</h2>
+              <p>
+                看到喜歡的音樂或合輯，只需在 YouTube 按下「分享 → 拾音」即可自動帶入。使用手機自身網路直連轉存最高 320 kbps MP3，並自動建立 <code>MujiMp3App</code> 同名資料夾，絕不弄亂手機空間。
+              </p>
+              <div class="step-tags">
+                <span class="step-tag">分享一鍵帶入</span>
+                <span class="step-tag">播放清單批次下載</span>
+                <span class="step-tag">專屬同名資料夾</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="story-step" data-step="2">
+            <div class="story-step-inner">
+              <div class="step-eyebrow">SCENE 03 / RESONANCE</div>
+              <h2>28 道音波細線律動，<br />字句隨旋律同步浮現。</h2>
+              <p>
+                點擊曲目即刻升起滿版播放頁。智慧優先匹配中文時間軸歌詞（LRC）並快取供離線使用；兩排舒展的播放控制列提供 <code>-10s / +10s</code> 與 <code>0.8x–2.0x</code> 倍速切換。
+              </p>
+              <div class="step-tags">
+                <span class="step-tag">中文同步歌詞 LRC</span>
+                <span class="step-tag">28 條極簡動態音波</span>
+                <span class="step-tag">背景與鎖定畫面播放</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="story-step" data-step="3">
+            <div class="story-step-inner">
+              <div class="step-eyebrow">SCENE 04 / STILLNESS</div>
+              <h2>雨聲、篝火、夜風，<br />伴你專注或安穩入眠。</h2>
+              <p>
+                內建即時演算合成的無印風環境白噪音，不佔用額外空間，可單獨播放或疊加在 MP3 音樂背後並獨立調整音量；搭配睡眠定時器，在夜晚溫柔為你關上聲音。
+              </p>
+              <div class="step-tags">
+                <span class="step-tag">雨聲・篝火・夜風混音</span>
+                <span class="step-tag">獨立環境音量</span>
+                <span class="step-tag">15–60 分鐘睡眠定時</span>
+              </div>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
 
-    <section id="features" class="section reveal">
+    <!-- MUJI Product Specification Label -->
+    <section id="specs" class="section container">
       <div class="section-head">
-        <div>
-          <div class="section-code">FEATURES / 左右滑動瀏覽</div>
-          <h2 class="section-title">為純粹聆聽而設計的六項功能</h2>
-        </div>
-        <div class="carousel-controls">
-          <button id="car-prev" class="carousel-btn" aria-label="上一張">←</button>
-          <button id="car-next" class="carousel-btn" aria-label="下一張">→</button>
-        </div>
+        <div class="section-code">SPECIFICATIONS / 製品仕様</div>
+        <h2 class="section-title">拾音 HIROI 規格一覽</h2>
       </div>
-      <div id="carousel-track" class="carousel-track">
-        <article class="feature-slide">
-          <div class="feature-num">01 / 手機直連下載</div>
-          <h3>一鍵轉存與播放清單批次抓</h3>
-          <p>透過手機自身網路轉檔 128 / 192 / 320 kbps MP3，支援 YouTube「分享 → 拾音」一鍵帶入，也能整份播放清單批次下載並自動建歌單。</p>
-        </article>
-        <article class="feature-slide">
-          <div class="feature-num">02 / 動態同步歌詞</div>
-          <h3>自動匹配時間軸歌詞</h3>
-          <p>優先比對中文同步歌詞（LRC）並快取離線使用，播放時高亮目前唱到的句子並平滑捲動，點擊歌詞即可跳轉。</p>
-        </article>
-        <article class="feature-slide">
-          <div class="feature-num">03 / 環境白噪音</div>
-          <h3>雨聲、篝火、夜風混音</h3>
-          <p>內建即時合成的無印風環境音效，可獨立播放或與 MP3 歌曲同時混播並自由調整音量，適合讀書、專注與睡前放鬆。</p>
-        </article>
-        <article class="feature-slide">
-          <div class="feature-num">04 / 儲存與歌單管理</div>
-          <h3>自建同名資料夾不干擾手機</h3>
-          <p>可自由設定儲存於 App 專屬空間、Music/MujiMp3App 或自選資料夾，支援自動建立同名子資料夾、我的最愛與曲目編輯。</p>
-        </article>
-        <article class="feature-slide">
-          <div class="feature-num">05 / 滿版播放器</div>
-          <h3>封面、音波與睡眠定時</h3>
-          <p>支援背景播放與鎖定畫面控制、-10s / +10s 快轉倒轉、0.8x–2.0x 倍速切換、15–60 分鐘睡眠定時與極簡動態音波條。</p>
-        </article>
-        <article class="feature-slide">
-          <div class="feature-num">06 / 純淨開源</div>
-          <h3>零廣告、免註冊</h3>
-          <p>沒有彈窗廣告與雜亂推薦，打開 App 即欣賞極簡開啟動畫並進入音樂庫，安靜陪伴每一段日常時光。</p>
-        </article>
+      <div class="spec-table">
+        <div class="spec-cell">
+          <span class="spec-k">應用程式名稱</span>
+          <span class="spec-v">拾音 HIROI（Android 原生 Jetpack Compose）</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-k">支援系統需求</span>
+          <span class="spec-v">Android 7.0（API 24）以上手機與平板</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-k">音訊輸出品質</span>
+          <span class="spec-v">MP3（128 / 192 / 320 kbps）· 自動嵌入專輯封面</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-k">擷取與儲存設計</span>
+          <span class="spec-v">手機本機 IP 直連 · 支援自訂路徑與自建 MujiMp3App 資料夾</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-k">歌詞與白噪音</span>
+          <span class="spec-v">LRCLIB 中文優先同步歌詞 ＋ 內建雨聲／篝火／夜風即時混音</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-k">授權與隱私</span>
+          <span class="spec-v">MIT / GPL 開源元件 · 零廣告、零追蹤、免註冊帳號</span>
+        </div>
       </div>
     </section>
 
-    <section id="install" class="section reveal">
+    <!-- Installation & Closing CTA -->
+    <section id="install" class="section container" style="border-bottom: none;">
       <div class="section-head">
-        <div>
-          <div class="section-code">INSTALLATION / GUIDE</div>
-          <h2 class="section-title">三步驟安裝到 Android 手機</h2>
-        </div>
+        <div class="section-code">INSTALLATION / 導入手順</div>
+        <h2 class="section-title">三步驟安裝到手機</h2>
       </div>
       <div class="steps-grid">
         <div class="step-card">
-          <div class="step-label">STEP 01</div>
-          <h4>下載 APK 安裝檔</h4>
-          <p>點擊上方「立即下載 Android APK」按鈕直接取得最新版本的 <code>hiroi-mp3.apk</code>，免登入 GitHub。</p>
+          <div class="step-num">STEP 01</div>
+          <h4>下載最新 APK</h4>
+          <p>點擊下方下載按鈕，直接從 GitHub Releases 取得最新編譯的 <code>hiroi-mp3.apk</code>，免登入帳號。</p>
         </div>
         <div class="step-card">
-          <div class="step-label">STEP 02</div>
+          <div class="step-num">STEP 02</div>
           <h4>允許安裝應用程式</h4>
-          <p>點擊下載好的 APK 檔案，若系統提示「允許安裝未知來源應用程式」，請點選允許。</p>
+          <p>開啟下載完成的檔案，若系統詢問「允許安裝未知來源應用程式」，開啟權限即可完成安裝。</p>
         </div>
         <div class="step-card">
-          <div class="step-label">STEP 03</div>
-          <h4>開始拾音</h4>
-          <p>開啟「拾音 HIROI」，從 YouTube 分享或貼上連結保存音樂，隨時離線聆聽。</p>
+          <div class="step-num">STEP 03</div>
+          <h4>日常拾音</h4>
+          <p>從 YouTube 點擊「分享 → 拾音」或貼上連結，將喜愛的音樂純粹地留在身邊。</p>
         </div>
+      </div>
+
+      <div class="closing-banner">
+        <div>
+          <div style="font-size:18px;font-weight:500;margin-bottom:4px">準備好開始安靜聽歌了嗎？</div>
+          <div style="font-size:13px;color:var(--ink-2)">免費下載最新版本「拾音 HIROI」Android 安裝檔。</div>
+        </div>
+        <a class="btn-primary" href="https://github.com/geminieagleteng-max/mp3-app/releases/latest/download/hiroi-mp3.apk">
+          下載 hiroi-mp3.apk
+        </a>
       </div>
     </section>
   </main>
@@ -893,282 +1513,197 @@
 
   <script>
     (() => {
-      // 1. Scroll Reveal & Chapter Dots
-      const reveals = document.querySelectorAll(".reveal");
-      const io = new IntersectionObserver((entries) => {
-        entries.forEach((e) => { if (e.isIntersecting) e.target.classList.add("visible"); });
-      }, { threshold: 0.12 });
-      reveals.forEach((el) => io.observe(el));
+      // Build 28 wave bars in Scene 03
+      const waveWrap = document.getElementById("s3-wave");
+      for (let i = 0; i < 28; i++) waveWrap.appendChild(document.createElement("i"));
+      const waveBars = waveWrap.querySelectorAll("i");
 
-      const dots = document.querySelectorAll(".chapter-dot");
-      const sections = ["top", "features", "install"].map((id) => document.getElementById(id));
-      dots.forEach((dot) => {
-        dot.addEventListener("click", () => {
-          document.getElementById(dot.dataset.target)?.scrollIntoView({ behavior: "smooth" });
+      // Build subtle falling rain lines in Ambient Aura (Scene 04)
+      const aura = document.getElementById("ambient-aura");
+      for (let i = 0; i < 16; i++) {
+        const line = document.createElement("div");
+        line.className = "rain-line";
+        line.style.left = `${6 + i * 6}%`;
+        line.style.animationDelay = `${(i * 0.23) % 1.8}s`;
+        line.style.animationDuration = `${1.4 + (i % 4) * 0.25}s`;
+        aura.appendChild(line);
+      }
+
+      // Active Scene Tracking via Scroll Position
+      const steps = Array.from(document.querySelectorAll(".story-step"));
+      const scenes = [0, 1, 2, 3].map((i) => document.getElementById(`scene-${i}`));
+      const railNums = Array.from(document.querySelectorAll(".rail-num"));
+      const railFills = Array.from(document.querySelectorAll(".rail-line-fill"));
+
+      let activeScene = 0;
+
+      function setActiveScene(idx) {
+        if (idx === activeScene) return;
+        activeScene = idx;
+        steps.forEach((s, i) => s.classList.toggle("active", i === idx));
+        scenes.forEach((sc, i) => sc.classList.toggle("active", i === idx));
+        railNums.forEach((rn, i) => rn.classList.toggle("active", i <= idx));
+        railFills.forEach((rf, i) => { rf.style.height = i < idx ? "100%" : "0%"; });
+        aura.classList.toggle("show", idx === 3);
+
+        if (idx === 0) triggerScene0();
+        if (idx === 1) triggerScene1();
+      }
+
+      function onScroll() {
+        const triggerY = window.innerHeight * 0.52;
+        let bestIdx = 0;
+        steps.forEach((step, i) => {
+          const rect = step.getBoundingClientRect();
+          if (rect.top <= triggerY) bestIdx = i;
         });
-      });
-      window.addEventListener("scroll", () => {
-        const y = window.scrollY + 260;
-        let idx = 0;
-        sections.forEach((sec, i) => { if (sec && sec.offsetTop <= y) idx = i; });
-        dots.forEach((d, i) => d.classList.toggle("active", i === idx));
-      });
+        setActiveScene(bestIdx);
+      }
+      window.addEventListener("scroll", onScroll, { passive: true });
 
-      // 2. Feature Carousel Controls
-      const track = document.getElementById("carousel-track");
-      document.getElementById("car-prev").onclick = () => track.scrollBy({ left: -320, behavior: "smooth" });
-      document.getElementById("car-next").onclick = () => track.scrollBy({ left: 320, behavior: "smooth" });
+      // ---- Autonomous Choreography Loops for Each Scene ----
 
-      // 3. Interactive Phone Simulator
-      const tracks = [
-        {
-          title: "如果可以 Red Scarf",
-          artist: "韋禮安 WeiBird",
-          lyrics: [
-            { t: 0, txt: "如果可以我想和妳回到那天相遇" },
-            { t: 5, txt: "讓時間停止 那一場雨" },
-            { t: 10, txt: "妳的聲音解開了故事的謎語" },
-            { t: 15, txt: "落下一萬年的約定" },
-            { t: 20, txt: "大樹下的妳 紅色圍巾" },
-            { t: 25, txt: "手心裡捧的雨 哭了笑了除了妳還是妳" },
-            { t: 32, txt: "我們之間 沒有誰能代替" }
-          ]
-        },
-        {
-          title: "Dive Back In Time",
-          artist: "時光代理人",
-          lyrics: [
-            { t: 0, txt: "Dive back in time" },
-            { t: 6, txt: "To the moment we left behind" },
-            { t: 12, txt: "潛越時間之海 尋找最初的答案" },
-            { t: 20, txt: "哪怕記憶重疊 也不曾忘記這份約定" }
-          ]
-        },
-        {
-          title: "OverThink",
-          artist: "飯卡",
-          lyrics: [
-            { t: 0, txt: "墜入時間縫隙 聽見心跳的頻率" },
-            { t: 8, txt: "Don't overthink tonight" },
-            { t: 16, txt: "在安靜的夜裡 把思念輕輕收起" }
-          ]
+      // Scene 01: Splash Seal Draw -> Reveal Library -> Cycle Filter Chips
+      const splash = document.getElementById("s1-splash");
+      const sealRect = splash.querySelector(".s1-seal-rect");
+      let s0Tick = 0;
+      function triggerScene0() {
+        s0Tick = 0;
+        sealRect.style.transition = "none";
+        splash.classList.remove("hide", "draw");
+        void splash.offsetWidth;
+        sealRect.style.transition = "";
+        requestAnimationFrame(() => splash.classList.add("draw"));
+      }
+      triggerScene0();
+      onScroll();
+
+      setInterval(() => {
+        if (activeScene !== 0) return;
+        s0Tick++;
+        if (s0Tick === 4) {
+          splash.classList.add("hide");
+        } else if (s0Tick === 7) {
+          document.getElementById("s1-chip-0").classList.remove("active");
+          document.getElementById("s1-chip-1").classList.add("active");
+          document.getElementById("s1-row-0").classList.remove("hi");
+          document.getElementById("s1-row-1").classList.add("hi");
+        } else if (s0Tick === 11) {
+          document.getElementById("s1-chip-1").classList.remove("active");
+          document.getElementById("s1-chip-0").classList.add("active");
+          document.getElementById("s1-row-1").classList.remove("hi");
+          document.getElementById("s1-row-0").classList.add("hi");
+        } else if (s0Tick >= 15) {
+          triggerScene0();
         }
+      }, 600);
+
+      // Scene 02: Share Toast -> Progress 0%..100% Loop
+      const s2Toast = document.getElementById("s2-toast");
+      const s2Fill = document.getElementById("s2-fill");
+      const s2Pct = document.getElementById("s2-pct");
+      const s2Status = document.getElementById("s2-status");
+      let s1PctVal = 0;
+
+      function triggerScene1() {
+        s1PctVal = 0;
+        s2Fill.style.width = "0%";
+        s2Toast.classList.add("show");
+        setTimeout(() => s2Toast.classList.remove("show"), 2000);
+      }
+
+      setInterval(() => {
+        if (activeScene !== 1) return;
+        s1PctVal += 8;
+        if (s1PctVal > 116) {
+          triggerScene1();
+          return;
+        }
+        const clamped = Math.min(100, s1PctVal);
+        s2Fill.style.width = `${clamped}%`;
+        s2Pct.textContent = `${clamped}%`;
+        if (clamped < 45) {
+          s2Status.textContent = "正在下載第 3 / 8 首：Dive Back In Time…";
+        } else if (clamped < 85) {
+          s2Status.textContent = "正在下載第 6 / 8 首：嵌入封面與轉檔 MP3…";
+        } else if (clamped < 100) {
+          s2Status.textContent = "正在完成最後曲目…";
+        } else {
+          s2Status.textContent = "✓ 播放清單下載完成，已建立「深夜閱讀歌單」";
+        }
+      }, 360);
+
+      // Scene 03: Continuous 28-bar Wave + Auto-Scrolling Synced Chinese Lyrics + Cover/Lyrics Toggle
+      const lrcLines = Array.from(document.querySelectorAll("#s3-lrc-track .pf-lrc-line"));
+      const lrcTrack = document.getElementById("s3-lrc-track");
+      const s3Cover = document.getElementById("s3-cover");
+      const s3Lyrics = document.getElementById("s3-lyrics");
+      const s3TabCover = document.getElementById("s3-tab-cover");
+      const s3TabLyrics = document.getElementById("s3-tab-lyrics");
+      const s3BarFill = document.getElementById("s3-bar-fill");
+      const s3Time = document.getElementById("s3-time");
+      let lrcIdx = 2;
+      let s3Sec = 21;
+      let s3Cycle = 0;
+
+      setInterval(() => {
+        if (activeScene !== 2) return;
+        const t = Date.now() / 170;
+        waveBars.forEach((b, i) => {
+          const env = Math.sin((i / 27) * Math.PI);
+          const h = 3 + Math.round((0.5 + 0.5 * Math.sin(t + i * 0.48)) * 14 * env);
+          b.style.height = `${h}px`;
+        });
+      }, 150);
+
+      setInterval(() => {
+        if (activeScene !== 2) return;
+        s3Cycle++;
+        s3Sec = 14 + (s3Cycle % 24);
+        s3Time.textContent = `00:${String(s3Sec).padStart(2, "0")}`;
+        s3BarFill.style.width = `${28 + (s3Cycle % 24) * 1.8}%`;
+
+        // Briefly showcase Cover for 2 ticks, then Lyrics for 10 ticks
+        const showCover = (s3Cycle % 14) < 3;
+        s3Cover.classList.toggle("hide", !showCover);
+        s3Lyrics.classList.toggle("show", !showCover);
+        s3TabCover.classList.toggle("active", showCover);
+        s3TabLyrics.classList.toggle("active", !showCover);
+
+        if (!showCover && s3Cycle % 2 === 0) {
+          lrcIdx = (lrcIdx + 1) % lrcLines.length;
+          lrcLines.forEach((el, i) => el.classList.toggle("active", i === lrcIdx));
+          const offset = Math.max(0, (lrcIdx - 2) * 28);
+          lrcTrack.style.transform = `translateY(-${offset}px)`;
+        }
+      }, 950);
+
+      // Scene 04: Ambient Sound Auto-Cycling (Rain -> Campfire -> Wind) + Countdown
+      const ambModes = [
+        { id: "s4-p-rain", name: "環境音音量（雨聲）", vol: 35 },
+        { id: "s4-p-fire", name: "環境音音量（篝火）", vol: 48 },
+        { id: "s4-p-wind", name: "環境音音量（夜風）", vol: 30 }
       ];
+      let ambIdx = 0;
+      let timerSec = 1798;
 
-      let curIdx = 0;
-      let isPlaying = false;
-      let curSec = 0;
-      let speed = 1.0;
-      let tickTimer = null;
+      setInterval(() => {
+        if (activeScene !== 3) return;
+        timerSec = timerSec > 1740 ? timerSec - 1 : 1799;
+        const m = Math.floor(timerSec / 60);
+        const s = String(timerSec % 60).padStart(2, "0");
+        document.getElementById("s4-timer").textContent = `${m}:${s}`;
+      }, 1000);
 
-      const waveEl = document.getElementById("sim-wave");
-      for (let i = 0; i < 28; i++) waveEl.appendChild(document.createElement("span"));
-      const waveBars = waveEl.querySelectorAll("span");
-
-      const fullPlayer = document.getElementById("sim-full-player");
-      const lyricsBox = document.getElementById("sim-lyrics-box");
-      const bigCover = document.getElementById("sim-big-cover");
-      const seekEl = document.getElementById("sim-seek");
-
-      const fmt = (s) => `00:${String(Math.floor(s)).padStart(2, "0")}`;
-
-      function renderLyrics() {
-        const list = tracks[curIdx].lyrics;
-        lyricsBox.innerHTML = "";
-        let activeIdx = 0;
-        list.forEach((l, i) => { if (l.t <= curSec) activeIdx = i; });
-        list.forEach((l, i) => {
-          const div = document.createElement("div");
-          div.className = "sim-lyric-line" + (i === activeIdx ? " active" : "");
-          div.textContent = l.txt;
-          div.onclick = () => { curSec = l.t; updatePlayerUI(); };
-          lyricsBox.appendChild(div);
-        });
-      }
-
-      function updatePlayerUI() {
-        const item = tracks[curIdx];
-        document.getElementById("sim-mini-title").textContent = item.title;
-        document.getElementById("sim-fp-title").textContent = item.title;
-        document.getElementById("sim-fp-artist").textContent = item.artist;
-        document.getElementById("sim-cur-time").textContent = fmt(curSec);
-        document.getElementById("sim-mini-play").textContent = isPlaying ? "⏸" : "▶";
-        document.getElementById("sim-fp-play").textContent = isPlaying ? "⏸" : "▶";
-        seekEl.value = curSec;
-        waveEl.classList.toggle("playing", isPlaying);
-        document.querySelectorAll(".sim-track").forEach((el, i) => el.classList.toggle("active", i === curIdx));
-        renderLyrics();
-      }
-
-      function startWaveTick() {
-        if (tickTimer) clearInterval(tickTimer);
-        tickTimer = setInterval(() => {
-          if (!isPlaying) {
-            waveBars.forEach((b) => (b.style.height = "3px"));
-            return;
-          }
-          curSec = (curSec + 0.25 * speed);
-          if (curSec >= 40) curSec = 0;
-          const now = Date.now() / 160;
-          waveBars.forEach((b, i) => {
-            const h = 3 + Math.round((0.5 + 0.5 * Math.sin(now + i * 0.5)) * 13);
-            b.style.height = `${h}px`;
-          });
-          updatePlayerUI();
-        }, 250);
-      }
-      startWaveTick();
-
-      function togglePlay() {
-        isPlaying = !isPlaying;
-        updatePlayerUI();
-      }
-
-      document.querySelectorAll(".sim-track").forEach((el) => {
-        el.onclick = () => {
-          curIdx = Number(el.dataset.idx);
-          curSec = 0;
-          isPlaying = true;
-          updatePlayerUI();
-          fullPlayer.classList.add("open");
-        };
-      });
-
-      document.getElementById("sim-mini").onclick = (e) => {
-        if (e.target.id === "sim-mini-play") return;
-        fullPlayer.classList.add("open");
-      };
-      document.getElementById("sim-mini-play").onclick = togglePlay;
-      document.getElementById("sim-fp-play").onclick = togglePlay;
-      document.getElementById("sim-fp-close").onclick = () => fullPlayer.classList.remove("open");
-      document.getElementById("sim-prev").onclick = () => { curIdx = (curIdx + tracks.length - 1) % tracks.length; curSec = 0; updatePlayerUI(); };
-      document.getElementById("sim-next").onclick = () => { curIdx = (curIdx + 1) % tracks.length; curSec = 0; updatePlayerUI(); };
-      document.getElementById("sim-rew").onclick = () => { curSec = Math.max(0, curSec - 10); updatePlayerUI(); };
-      document.getElementById("sim-fwd").onclick = () => { curSec = Math.min(40, curSec + 10); updatePlayerUI(); };
-      seekEl.oninput = () => { curSec = Number(seekEl.value); updatePlayerUI(); };
-
-      document.getElementById("sim-heart").onclick = (e) => {
-        e.target.classList.toggle("liked");
-        e.target.textContent = e.target.classList.contains("liked") ? "♥" : "♡";
-      };
-
-      document.getElementById("sim-mode-cover").onclick = () => {
-        bigCover.style.display = "flex";
-        lyricsBox.style.display = "none";
-        document.getElementById("sim-mode-cover").classList.add("active");
-        document.getElementById("sim-mode-lyrics").classList.remove("active");
-      };
-      document.getElementById("sim-mode-lyrics").onclick = () => {
-        bigCover.style.display = "none";
-        lyricsBox.style.display = "block";
-        document.getElementById("sim-mode-lyrics").classList.add("active");
-        document.getElementById("sim-mode-cover").classList.remove("active");
-      };
-
-      document.querySelectorAll(".sim-speed-btn").forEach((btn) => {
-        btn.onclick = () => {
-          speed = Number(btn.dataset.spd);
-          document.querySelectorAll(".sim-speed-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        };
-      });
-
-      // Tabs inside Phone
-      document.querySelectorAll(".sim-tab").forEach((tab) => {
-        tab.onclick = () => {
-          document.querySelectorAll(".sim-tab").forEach((t) => t.classList.toggle("active", t === tab));
-          const isLib = tab.dataset.simTab === "library";
-          document.getElementById("sim-view-library").style.display = isLib ? "block" : "none";
-          document.getElementById("sim-view-download").style.display = isLib ? "none" : "block";
-        };
-      });
-
-      // Simulated Download
-      document.getElementById("sim-dl-btn").onclick = () => {
-        const prog = document.getElementById("sim-dl-progress");
-        const fill = document.getElementById("sim-p-fill");
-        const pct = document.getElementById("sim-dl-pct");
-        const lbl = document.getElementById("sim-dl-label");
-        prog.classList.add("show");
-        let p = 0;
-        const t = setInterval(() => {
-          p += 12;
-          if (p >= 100) {
-            p = 100;
-            clearInterval(t);
-            lbl.textContent = "已完成轉換並加入音樂庫";
-          } else if (p > 75) {
-            lbl.textContent = "正在轉檔為 MP3…";
-          } else {
-            lbl.textContent = "正在下載音訊串流…";
-          }
-          fill.style.width = `${p}%`;
-          pct.textContent = `${p}%`;
-        }, 180);
-      };
-
-      // Live Web Audio Ambient Noise in Simulator
-      let audioCtx = null;
-      let noiseNode = null;
-      let gainNode = null;
-      const ambBtn = document.getElementById("sim-ambient-toggle");
-      const ambBar = document.getElementById("sim-ambient-bar");
-      ambBtn.onclick = () => ambBar.classList.toggle("open");
-
-      function stopWebAmbient() {
-        if (noiseNode) { try { noiseNode.stop(); } catch {} noiseNode.disconnect(); noiseNode = null; }
-        if (gainNode) { gainNode.disconnect(); gainNode = null; }
-      }
-
-      function startWebAmbient(type) {
-        stopWebAmbient();
-        if (type === "none") return;
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) return;
-        if (!audioCtx) audioCtx = new Ctx();
-        if (audioCtx.state === "suspended") audioCtx.resume();
-
-        const bufSize = audioCtx.sampleRate * 2;
-        const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
-        const data = buf.getChannelData(0);
-        let last = 0;
-        for (let i = 0; i < bufSize; i++) {
-          const white = Math.random() * 2 - 1;
-          if (type === "rain") {
-            last = (last + 0.06 * white) / 1.06;
-            data[i] = last * 2.2 + white * 0.04;
-          } else if (type === "fire") {
-            last = (last + 0.02 * white) / 1.02;
-            const pop = Math.random() < 0.0007 ? (Math.random() * 0.6 - 0.3) : 0;
-            data[i] = last * 2.5 + pop;
-          } else {
-            last = (last + 0.03 * white) / 1.03;
-            data[i] = last * 2.0 * (0.5 + 0.5 * Math.sin(i / 14000));
-          }
-        }
-        noiseNode = audioCtx.createBufferSource();
-        noiseNode.buffer = buf;
-        noiseNode.loop = true;
-        gainNode = audioCtx.createGain();
-        gainNode.gain.value = (Number(document.getElementById("sim-amb-vol").value) / 100) * 0.35;
-        noiseNode.connect(gainNode);
-        gainNode.connect(audioCtx.destination);
-        noiseNode.start();
-      }
-
-      document.querySelectorAll(".ambient-pill").forEach((pill) => {
-        pill.onclick = () => {
-          document.querySelectorAll(".ambient-pill").forEach((p) => p.classList.toggle("active", p === pill));
-          const type = pill.dataset.amb;
-          ambBtn.classList.toggle("active", type !== "none");
-          ambBtn.textContent = type === "none" ? "環境音" : `環境音·${pill.textContent}`;
-          startWebAmbient(type);
-        };
-      });
-
-      document.getElementById("sim-amb-vol").oninput = (e) => {
-        document.getElementById("sim-amb-vol-txt").textContent = `${e.target.value}%`;
-        if (gainNode) gainNode.gain.value = (Number(e.target.value) / 100) * 0.35;
-      };
+      setInterval(() => {
+        if (activeScene !== 3) return;
+        ambIdx = (ambIdx + 1) % ambModes.length;
+        const cur = ambModes[ambIdx];
+        ambModes.forEach((m) => document.getElementById(m.id).classList.toggle("active", m.id === cur.id));
+        document.getElementById("s4-amb-name").textContent = cur.name;
+        document.getElementById("s4-vol-num").textContent = `${cur.vol}%`;
+        document.getElementById("s4-vol-fill").style.width = `${cur.vol}%`;
+      }, 2400);
     })();
   </script>
 </body>
