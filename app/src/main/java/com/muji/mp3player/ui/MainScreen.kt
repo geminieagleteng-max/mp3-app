@@ -3,7 +3,11 @@ package com.muji.mp3player.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -80,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
@@ -128,30 +133,18 @@ fun MainScreen(viewModel: MainViewModel) {
                 .padding(innerPadding)
                 .padding(horizontal = 20.dp)
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             MujiHeader(onUpdateEngine = { viewModel.updateEngine() })
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             MujiTabSwitcher(
                 selectedTab = selectedTab,
                 trackCount = state.tracks.size,
                 onSelect = { selectedTab = it }
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             if (selectedTab == 0) {
-                DownloadTab(
-                    state = state,
-                    onUrlChange = viewModel::updateUrl,
-                    onTogglePlaylistMode = viewModel::setDownloadWholePlaylist,
-                    onFetchInfo = viewModel::fetchPreview,
-                    onSelectQuality = viewModel::selectQuality,
-                    onDownload = viewModel::downloadMp3,
-                    onSelectStorageMode = viewModel::setStorageMode,
-                    onToggleAutoAppFolder = viewModel::setAutoCreateAppFolder,
-                    onPickCustomFolder = viewModel::setCustomTreeUri
-                )
-            } else {
                 LibraryTab(
                     state = state,
                     onSelectFilter = viewModel::setFilter,
@@ -167,99 +160,119 @@ fun MainScreen(viewModel: MainViewModel) {
                     onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
                     onDelete = viewModel::deleteTrack
                 )
+            } else {
+                DownloadTab(
+                    state = state,
+                    onUrlChange = viewModel::updateUrl,
+                    onTogglePlaylistMode = viewModel::setDownloadWholePlaylist,
+                    onFetchInfo = viewModel::fetchPreview,
+                    onSelectQuality = viewModel::selectQuality,
+                    onDownload = viewModel::downloadMp3,
+                    onSelectStorageMode = viewModel::setStorageMode,
+                    onToggleAutoAppFolder = viewModel::setAutoCreateAppFolder,
+                    onPickCustomFolder = viewModel::setCustomTreeUri
+                )
             }
         }
     }
 
-    if (showFullPlayer && state.currentTrack != null) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showFullPlayer = false },
-            sheetState = sheetState,
-            containerColor = MujiColors.PaperBg,
-            dragHandle = null
-        ) {
-            FullPlayerSheet(
-                track = state.currentTrack!!,
-                isPlaying = state.isPlaying,
-                positionMs = state.positionMs,
-                durationMs = state.durationMs,
-                shuffleEnabled = state.shuffleEnabled,
-                repeatMode = state.repeatMode,
-                playbackSpeed = state.playbackSpeed,
-                sleepTimerRemainingSec = state.sleepTimerRemainingSec,
-                sleepAfterCurrentTrack = state.sleepAfterCurrentTrack,
-                lyricsResult = state.lyricsResult,
-                isLoadingLyrics = state.isLoadingLyrics,
-                onSeek = viewModel::seekTo,
-                onSkipBy = viewModel::skipBy,
-                onTogglePlay = viewModel::togglePlayPause,
-                onPrev = viewModel::skipPrevious,
-                onNext = viewModel::skipNext,
-                onToggleShuffle = viewModel::toggleShuffle,
-                onCycleRepeat = viewModel::cycleRepeatMode,
-                onToggleFavorite = { viewModel.toggleFavorite(state.currentTrack!!) },
-                onSelectSpeed = viewModel::setPlaybackSpeed,
-                onSetSleepMinutes = viewModel::setSleepTimerMinutes,
-                onSetSleepAfterTrack = viewModel::setSleepAfterCurrentTrack,
-                onRefreshLyrics = { viewModel.loadLyricsForTrack(state.currentTrack!!, forceRefresh = true) },
-                onClose = { showFullPlayer = false }
-            )
+    AnimatedVisibility(
+        visible = showFullPlayer && state.currentTrack != null,
+        enter = slideInVertically(initialOffsetY = { it }),
+        exit = slideOutVertically(targetOffsetY = { it })
+    ) {
+        state.currentTrack?.let { current ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MujiColors.PaperBg)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                FullPlayerSheet(
+                    track = current,
+                    isPlaying = state.isPlaying,
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    shuffleEnabled = state.shuffleEnabled,
+                    repeatMode = state.repeatMode,
+                    playbackSpeed = state.playbackSpeed,
+                    sleepTimerRemainingSec = state.sleepTimerRemainingSec,
+                    sleepAfterCurrentTrack = state.sleepAfterCurrentTrack,
+                    lyricsResult = state.lyricsResult,
+                    isLoadingLyrics = state.isLoadingLyrics,
+                    onSeek = viewModel::seekTo,
+                    onSkipBy = viewModel::skipBy,
+                    onTogglePlay = viewModel::togglePlayPause,
+                    onPrev = viewModel::skipPrevious,
+                    onNext = viewModel::skipNext,
+                    onToggleShuffle = viewModel::toggleShuffle,
+                    onCycleRepeat = viewModel::cycleRepeatMode,
+                    onToggleFavorite = { viewModel.toggleFavorite(current) },
+                    onSelectSpeed = viewModel::setPlaybackSpeed,
+                    onSetSleepMinutes = viewModel::setSleepTimerMinutes,
+                    onSetSleepAfterTrack = viewModel::setSleepAfterCurrentTrack,
+                    onRefreshLyrics = { viewModel.loadLyricsForTrack(current, forceRefresh = true) },
+                    onClose = { showFullPlayer = false }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HiroiLogoMark(sizeDp: Int = 26) {
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .border(1.5.dp, MujiColors.MujiRed, RoundedCornerShape(2.dp))
+            .background(MujiColors.PaperBg, RoundedCornerShape(2.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size((sizeDp * 0.45f).dp)) {
+            val path = Path().apply {
+                moveTo(size.width * 0.2f, 0f)
+                lineTo(size.width * 0.2f, size.height)
+                lineTo(size.width, size.height * 0.5f)
+                close()
+            }
+            drawPath(path = path, color = MujiColors.MujiRed)
         }
     }
 }
 
 @Composable
 private fun MujiHeader(onUpdateEngine: () -> Unit) {
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .background(MujiColors.MujiRed, RoundedCornerShape(2.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "音訊工具",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 1.sp
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "NO. 02 / MOBILE",
-                    color = MujiColors.InkMuted,
-                    fontSize = 11.sp,
-                    letterSpacing = 1.2.sp
-                )
-            }
-            TextButton(onClick = onUpdateEngine) {
-                Text(
-                    text = "更新引擎",
-                    color = MujiColors.InkSecondary,
-                    fontSize = 12.sp
-                )
-            }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HiroiLogoMark(sizeDp = 26)
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "拾音",
+                color = MujiColors.InkPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "HIROI",
+                color = MujiColors.InkMuted,
+                fontSize = 10.sp,
+                letterSpacing = 1.5.sp
+            )
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "無印音訊播放器",
-            color = MujiColors.InkPrimary,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.8.sp
-        )
-        Text(
-            text = "手機直接擷取音訊，隨時離線聆聽。",
-            color = MujiColors.InkSecondary,
-            fontSize = 13.sp
-        )
+        TextButton(onClick = onUpdateEngine) {
+            Text(
+                text = "更新引擎",
+                color = MujiColors.InkSecondary,
+                fontSize = 12.sp
+            )
+        }
     }
 }
 
@@ -276,7 +289,7 @@ private fun MujiTabSwitcher(
             .background(MujiColors.CardBg, RoundedCornerShape(2.dp))
     ) {
         TabCell(
-            label = "下載 MP3",
+            label = "音樂庫 ($trackCount)",
             selected = selectedTab == 0,
             modifier = Modifier.weight(1f),
             onClick = { onSelect(0) }
@@ -284,11 +297,11 @@ private fun MujiTabSwitcher(
         Box(
             modifier = Modifier
                 .width(1.dp)
-                .height(44.dp)
+                .height(42.dp)
                 .background(MujiColors.Hairline)
         )
         TabCell(
-            label = "音樂庫 ($trackCount)",
+            label = "下載 MP3",
             selected = selectedTab == 1,
             modifier = Modifier.weight(1f),
             onClick = { onSelect(1) }
@@ -1110,9 +1123,8 @@ private fun FullPlayerSheet(
 
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 26.dp, vertical = 20.dp),
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -1176,22 +1188,28 @@ private fun FullPlayerSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-        if (showLyricsView) {
-            SyncedLyricsPanel(
-                lyricsResult = lyricsResult,
-                isLoading = isLoadingLyrics,
-                positionMs = positionMs,
-                onSeek = onSeek,
-                onRefresh = onRefreshLyrics
-            )
-        } else {
-            TrackCoverThumb(
-                coverPath = track.coverPath,
-                isCurrent = true,
-                isPlaying = isPlaying,
-                sizeDp = 220
-            )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            if (showLyricsView) {
+                SyncedLyricsPanel(
+                    lyricsResult = lyricsResult,
+                    isLoading = isLoadingLyrics,
+                    positionMs = positionMs,
+                    onSeek = onSeek,
+                    onRefresh = onRefreshLyrics
+                )
+            } else {
+                TrackCoverThumb(
+                    coverPath = track.coverPath,
+                    isCurrent = true,
+                    isPlaying = isPlaying,
+                    sizeDp = 250
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(22.dp))
@@ -1554,11 +1572,10 @@ private fun SyncedLyricsPanel(
 
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(220.dp)
+            .fillMaxSize()
             .background(MujiColors.CardBg, RoundedCornerShape(4.dp))
             .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         when {
