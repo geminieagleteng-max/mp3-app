@@ -94,10 +94,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -300,41 +303,53 @@ private fun HiroiSplashOverlay(onFinished: () -> Unit) {
                     val w = size.width
                     val h = size.height
                     val strokeWidth = 2.5.dp.toPx()
+                    val r = 12.dp.toPx()
                     val color = MujiColors.MujiRed
 
-                    // Draw 4 sides progressively (top -> right -> bottom -> left)
-                    val s1 = (p * 4f).coerceIn(0f, 1f)
-                    val s2 = ((p * 4f) - 1f).coerceIn(0f, 1f)
-                    val s3 = ((p * 4f) - 2f).coerceIn(0f, 1f)
-                    val s4 = ((p * 4f) - 3f).coerceIn(0f, 1f)
-
-                    if (s1 > 0f) {
-                        drawLine(color, Offset(0f, 0f), Offset(w * s1, 0f), strokeWidth, StrokeCap.Square)
-                    }
-                    if (s2 > 0f) {
-                        drawLine(color, Offset(w, 0f), Offset(w, h * s2), strokeWidth, StrokeCap.Square)
-                    }
-                    if (s3 > 0f) {
-                        drawLine(color, Offset(w, h), Offset(w * (1f - s3), h), strokeWidth, StrokeCap.Square)
-                    }
-                    if (s4 > 0f) {
-                        drawLine(color, Offset(0f, h), Offset(0f, h * (1f - s4)), strokeWidth, StrokeCap.Square)
+                    if (p >= 0.98f) {
+                        drawRoundRect(
+                            color = color,
+                            cornerRadius = CornerRadius(r, r),
+                            style = Stroke(width = strokeWidth, join = StrokeJoin.Round)
+                        )
+                    } else {
+                        val s1 = (p * 4f).coerceIn(0f, 1f)
+                        val s2 = ((p * 4f) - 1f).coerceIn(0f, 1f)
+                        val s3 = ((p * 4f) - 2f).coerceIn(0f, 1f)
+                        val s4 = ((p * 4f) - 3f).coerceIn(0f, 1f)
+                        if (s1 > 0f) {
+                            drawLine(color, Offset(r, 0f), Offset(r + (w - 2 * r) * s1, 0f), strokeWidth, StrokeCap.Round)
+                        }
+                        if (s2 > 0f) {
+                            drawLine(color, Offset(w, r), Offset(w, r + (h - 2 * r) * s2), strokeWidth, StrokeCap.Round)
+                        }
+                        if (s3 > 0f) {
+                            drawLine(color, Offset(w - r, h), Offset(w - r - (w - 2 * r) * s3, h), strokeWidth, StrokeCap.Round)
+                        }
+                        if (s4 > 0f) {
+                            drawLine(color, Offset(0f, h - r), Offset(0f, h - r - (h - 2 * r) * s4), strokeWidth, StrokeCap.Round)
+                        }
                     }
                 }
 
                 Canvas(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(26.dp)
                         .scale(playScale.value)
                         .alpha(playAlpha.value)
                 ) {
                     val path = Path().apply {
-                        moveTo(size.width * 0.2f, 0f)
-                        lineTo(size.width * 0.2f, size.height)
-                        lineTo(size.width, size.height * 0.5f)
+                        moveTo(size.width * 0.24f, size.height * 0.1f)
+                        lineTo(size.width * 0.24f, size.height * 0.9f)
+                        lineTo(size.width * 0.92f, size.height * 0.5f)
                         close()
                     }
-                    drawPath(path = path, color = MujiColors.MujiRed)
+                    drawPath(path = path, color = MujiColors.MujiRed, style = Fill)
+                    drawPath(
+                        path = path,
+                        color = MujiColors.MujiRed,
+                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
                 }
             }
 
@@ -367,18 +382,23 @@ private fun HiroiLogoMark(sizeDp: Int = 26) {
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
-            .border(1.5.dp, MujiColors.MujiRed, RoundedCornerShape(2.dp))
-            .background(MujiColors.PaperBg, RoundedCornerShape(2.dp)),
+            .border(1.5.dp, MujiColors.MujiRed, RoundedCornerShape(6.dp))
+            .background(MujiColors.PaperBg, RoundedCornerShape(6.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size((sizeDp * 0.45f).dp)) {
+        Canvas(modifier = Modifier.size((sizeDp * 0.44f).dp)) {
             val path = Path().apply {
-                moveTo(size.width * 0.2f, 0f)
-                lineTo(size.width * 0.2f, size.height)
-                lineTo(size.width, size.height * 0.5f)
+                moveTo(size.width * 0.24f, size.height * 0.1f)
+                lineTo(size.width * 0.24f, size.height * 0.9f)
+                lineTo(size.width * 0.92f, size.height * 0.5f)
                 close()
             }
-            drawPath(path = path, color = MujiColors.MujiRed)
+            drawPath(path = path, color = MujiColors.MujiRed, style = Fill)
+            drawPath(
+                path = path,
+                color = MujiColors.MujiRed,
+                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
         }
     }
 }
@@ -1364,14 +1384,14 @@ private fun FullPlayerSheet(
                     coverPath = track.coverPath,
                     isCurrent = true,
                     isPlaying = isPlaying,
-                    sizeDp = 250
+                    sizeDp = 210
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
         MinimalistWaveBar(isPlaying = isPlaying)
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -1407,7 +1427,7 @@ private fun FullPlayerSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         val maxVal = durationMs.coerceAtLeast(1L).toFloat()
         Slider(
             value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
@@ -1417,7 +1437,10 @@ private fun FullPlayerSheet(
                 thumbColor = MujiColors.MujiRed,
                 activeTrackColor = MujiColors.MujiRed,
                 inactiveTrackColor = MujiColors.Hairline
-            )
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1427,10 +1450,66 @@ private fun FullPlayerSheet(
             Text(formatMillis(durationMs), color = MujiColors.InkMuted, fontSize = 11.sp)
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+        // Row 1: Primary transport controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onPrev) {
+                Icon(
+                    imageVector = Icons.Outlined.SkipPrevious,
+                    contentDescription = "上一首",
+                    tint = MujiColors.InkPrimary,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            IconButton(onClick = { onSkipBy(-10_000L) }) {
+                Icon(
+                    imageVector = Icons.Outlined.Replay10,
+                    contentDescription = "倒轉 10 秒",
+                    tint = MujiColors.InkSecondary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .background(MujiColors.MujiRed, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onTogglePlay),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    contentDescription = "播放/暫停",
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            IconButton(onClick = { onSkipBy(10_000L) }) {
+                Icon(
+                    imageVector = Icons.Outlined.Forward10,
+                    contentDescription = "快轉 10 秒",
+                    tint = MujiColors.InkSecondary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            IconButton(onClick = onNext) {
+                Icon(
+                    imageVector = Icons.Outlined.SkipNext,
+                    contentDescription = "下一首",
+                    tint = MujiColors.InkPrimary,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        // Row 2: Shuffle, Speed, Repeat
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onToggleShuffle) {
@@ -1440,51 +1519,31 @@ private fun FullPlayerSheet(
                     tint = if (shuffleEnabled) MujiColors.MujiRed else MujiColors.InkMuted
                 )
             }
-            IconButton(onClick = onPrev) {
-                Icon(
-                    imageVector = Icons.Outlined.SkipPrevious,
-                    contentDescription = "上一首",
-                    tint = MujiColors.InkPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            IconButton(onClick = { onSkipBy(-10_000L) }) {
-                Icon(
-                    imageVector = Icons.Outlined.Replay10,
-                    contentDescription = "倒轉 10 秒",
-                    tint = MujiColors.InkSecondary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(54.dp)
-                    .background(MujiColors.MujiRed, RoundedCornerShape(4.dp))
-                    .clickable(onClick = onTogglePlay),
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .padding(horizontal = 8.dp)
+                    .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp)),
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    contentDescription = "播放/暫停",
-                    tint = Color.White,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            IconButton(onClick = { onSkipBy(10_000L) }) {
-                Icon(
-                    imageVector = Icons.Outlined.Forward10,
-                    contentDescription = "快轉 10 秒",
-                    tint = MujiColors.InkSecondary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-            IconButton(onClick = onNext) {
-                Icon(
-                    imageVector = Icons.Outlined.SkipNext,
-                    contentDescription = "下一首",
-                    tint = MujiColors.InkPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
+                listOf(0.8f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                    val active = playbackSpeed == speed
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(if (active) MujiColors.CardBg else MujiColors.PaperBg)
+                            .clickable { onSelectSpeed(speed) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${speed}x",
+                            color = if (active) MujiColors.MujiRed else MujiColors.InkSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+                        )
+                    }
+                }
             }
             IconButton(onClick = onCycleRepeat) {
                 Icon(
@@ -1502,34 +1561,7 @@ private fun FullPlayerSheet(
                 )
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp)),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            listOf(0.8f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
-                val active = playbackSpeed == speed
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .background(if (active) MujiColors.CardBg else MujiColors.PaperBg)
-                        .clickable { onSelectSpeed(speed) }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "${speed}x",
-                        color = if (active) MujiColors.MujiRed else MujiColors.InkSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
     }
 
     if (showSleepDialog) {
