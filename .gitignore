@@ -10,3 +10,9 @@ captures/
 .cxx/
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+/signing/

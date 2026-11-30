@@ -1,0 +1,39 @@
+拾音 HIROI — Android Audio Utility & Offline Player
+Copyright (C) 2026 geminieagleteng-max
+
+========================================================================
+1. OPEN SOURCE LICENSE (GNU GPL v3.0)
+========================================================================
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License (LICENSE) for more details.
+
+========================================================================
+2. TRADEMARK & BRAND IDENTITY RESERVATION (品牌名稱與圖示權利保留)
+========================================================================
+The GNU General Public License v3.0 grants permissions regarding the
+source code only; it does NOT grant any rights to use the author's
+trademarks, service marks, product names, or visual logos.
+
+Specifically, the app name "拾音", "HIROI", and the rounded crimson
+square-seal play emblem (app icon and splash mark) are reserved brand
+identifiers of the original author (geminieagleteng-max). Any modified
+or redistributed forks MUST remove or replace the "拾音 / HIROI" name
+and emblem so as not to misrepresent origin or endorse unofficial builds.
+
+========================================================================
+3. LEGAL DISCLAIMER & ACCEPTABLE USE (免責與合法使用聲明)
+========================================================================
+This software is a general-purpose local audio player and personal media
+archiving utility provided strictly "AS IS" without warranty of any kind.
+Users are solely responsible for complying with all applicable copyright
+laws and third-party platform Terms of Service in their jurisdiction.
+Only download or convert audio for which you hold legal rights, explicit
+permission, public-domain status, or Creative Commons licensing. The
+author assumes no liability for any misuse of this software.

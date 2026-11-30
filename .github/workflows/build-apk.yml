@@ -31,34 +31,66 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Build Debug APK
+      - name: Configure Release Keystore (if secret present)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hiroi-release.p12"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/hiroi-release.p12" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=專屬私鑰簽章 (Release Key)" >> "$GITHUB_ENV"
+          else
+            echo "SIGNING_MODE=預設簽章 (尚未設定 KEYSTORE_BASE64 Secret)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build R8-Obfuscated Release APK
         id: build_apk
         continue-on-error: true
-        run: gradle assembleDebug --no-daemon --console=plain > build.log 2>&1
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --console=plain > build.log 2>&1
 
       - name: Report build error
         if: steps.build_apk.outcome == 'failure'
         run: |
           python3 -c '
           lines = open("build.log", errors="replace").read().splitlines()
-          msg = "\n".join(lines[-40:])
+          msg = "\n".join(lines[-45:])
           print("::error::" + msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
           '
           exit 1
 
-      - name: Prepare Release APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk hiroi-mp3.apk
+      - name: Prepare Release APK & SHA-256 Checksum
+        run: |
+          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          cp "$APK_PATH" hiroi-mp3.apk
+          sha256sum hiroi-mp3.apk > hiroi-mp3.apk.sha256
+          APK_HASH=$(awk '{print $1}' hiroi-mp3.apk.sha256)
+          echo "APK_SHA256=$APK_HASH" >> "$GITHUB_ENV"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: muji-mp3-player-debug-apk
-          path: hiroi-mp3.apk
+          name: hiroi-mp3-release-apk
+          path: |
+            hiroi-mp3.apk
+            hiroi-mp3.apk.sha256
 
       - name: Publish to GitHub Release (latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: 拾音 HIROI 最新版 (Android APK)
+          name: 拾音 HIROI 最新正式版 (Android APK)
           make_latest: true
-          files: hiroi-mp3.apk
+          body: |
+            ### 拾音 HIROI — Android 正式版安裝檔
+            - **保護機制**：已啟用 R8 程式碼壓縮與混淆保護
+            - **簽章狀態**：${{ env.SIGNING_MODE }}
+            - **SHA-256 防偽雜湊值**：`${{ env.APK_SHA256 }}`
+
+            > **權利與免責聲明**：原始碼採 GNU GPL-3.0 授權；「拾音 HIROI」名稱與方章圖示為原作者保留之品牌識別。本工具僅供個人學習與合法授權音訊離線聆聽使用。
+          files: |
+            hiroi-mp3.apk
+            hiroi-mp3.apk.sha256
