@@ -4,6 +4,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -82,9 +86,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +109,8 @@ import com.muji.mp3player.lyrics.LyricsResult
 import com.muji.mp3player.model.AudioTrack
 import com.muji.mp3player.model.Playlist
 import com.muji.mp3player.ui.theme.MujiColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.max
 
@@ -109,6 +120,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val state by viewModel.uiState.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
     var showFullPlayer by remember { mutableStateOf(false) }
+    var showSplash by remember { mutableStateOf(true) }
 
     Scaffold(
         containerColor = MujiColors.PaperBg,
@@ -214,6 +226,115 @@ fun MainScreen(viewModel: MainViewModel) {
                     onSetSleepAfterTrack = viewModel::setSleepAfterCurrentTrack,
                     onRefreshLyrics = { viewModel.loadLyricsForTrack(current, forceRefresh = true) },
                     onClose = { showFullPlayer = false }
+                )
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = showSplash,
+        exit = fadeOut(animationSpec = tween(420))
+    ) {
+        HiroiSplashOverlay(onFinished = { showSplash = false })
+    }
+}
+
+@Composable
+private fun HiroiSplashOverlay(onFinished: () -> Unit) {
+    val borderProgress = remember { Animatable(0f) }
+    val playScale = remember { Animatable(0.75f) }
+    val playAlpha = remember { Animatable(0f) }
+    val textAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        borderProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+        )
+        launch {
+            playAlpha.animateTo(1f, animationSpec = tween(320))
+        }
+        launch {
+            playScale.animateTo(1f, animationSpec = tween(360, easing = FastOutSlowInEasing))
+        }
+        delay(160)
+        textAlpha.animateTo(1f, animationSpec = tween(380))
+        delay(650)
+        onFinished()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MujiColors.PaperBg),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier.size(76.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val p = borderProgress.value
+                    val w = size.width
+                    val h = size.height
+                    val strokeWidth = 2.5.dp.toPx()
+                    val color = MujiColors.MujiRed
+
+                    // Draw 4 sides progressively (top -> right -> bottom -> left)
+                    val s1 = (p * 4f).coerceIn(0f, 1f)
+                    val s2 = ((p * 4f) - 1f).coerceIn(0f, 1f)
+                    val s3 = ((p * 4f) - 2f).coerceIn(0f, 1f)
+                    val s4 = ((p * 4f) - 3f).coerceIn(0f, 1f)
+
+                    if (s1 > 0f) {
+                        drawLine(color, Offset(0f, 0f), Offset(w * s1, 0f), strokeWidth, StrokeCap.Square)
+                    }
+                    if (s2 > 0f) {
+                        drawLine(color, Offset(w, 0f), Offset(w, h * s2), strokeWidth, StrokeCap.Square)
+                    }
+                    if (s3 > 0f) {
+                        drawLine(color, Offset(w, h), Offset(w * (1f - s3), h), strokeWidth, StrokeCap.Square)
+                    }
+                    if (s4 > 0f) {
+                        drawLine(color, Offset(0f, h), Offset(0f, h * (1f - s4)), strokeWidth, StrokeCap.Square)
+                    }
+                }
+
+                Canvas(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .scale(playScale.value)
+                        .alpha(playAlpha.value)
+                ) {
+                    val path = Path().apply {
+                        moveTo(size.width * 0.2f, 0f)
+                        lineTo(size.width * 0.2f, size.height)
+                        lineTo(size.width, size.height * 0.5f)
+                        close()
+                    }
+                    drawPath(path = path, color = MujiColors.MujiRed)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.alpha(textAlpha.value)
+            ) {
+                Text(
+                    text = "拾音",
+                    color = MujiColors.InkPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 4.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "HIROI  ·  拾起喜歡的聲音",
+                    color = MujiColors.InkMuted,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.6.sp
                 )
             }
         }
