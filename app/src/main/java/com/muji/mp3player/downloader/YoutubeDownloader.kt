@@ -5,18 +5,30 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+
+data class PlaylistEntry(
+    val id: String,
+    val title: String,
+    val url: String
+)
+
+data class PlaylistPreview(
+    val title: String,
+    val entries: List<PlaylistEntry>
+)
 
 class YoutubeDownloader {
 
     private fun applyYoutubeClientArgs(request: YoutubeDLRequest) {
-        request.addOption("--no-playlist")
         request.addOption("--force-ipv4")
         request.addOption("--extractor-args", "youtube:player_client=android,android_vr")
     }
 
     suspend fun fetchVideoInfo(url: String): VideoPreview = withContext(Dispatchers.IO) {
         val request = YoutubeDLRequest(url.trim()).apply {
+            requestNoPlaylist(this)
             applyYoutubeClientArgs(this)
         }
         val info = YoutubeDL.getInstance().getInfo(request)
@@ -29,6 +41,39 @@ class YoutubeDownloader {
         )
     }
 
+    suspend fun fetchPlaylistInfo(url: String): PlaylistPreview = withContext(Dispatchers.IO) {
+        val request = YoutubeDLRequest(url.trim()).apply {
+            addOption("--flat-playlist")
+            addOption("--dump-single-json")
+            addOption("--no-warnings")
+            applyYoutubeClientArgs(this)
+        }
+        val response = YoutubeDL.getInstance().execute(request, null, null)
+        val root = JSONObject(response.out)
+        val title = root.optString("title").ifBlank { "YouTube 播放清單" }
+        val entriesArr = root.optJSONArray("entries")
+        val entries = mutableListOf<PlaylistEntry>()
+        if (entriesArr != null) {
+            for (i in 0 until entriesArr.length()) {
+                val obj = entriesArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val entryTitle = obj.optString("title").ifBlank { "Track ${i + 1}" }
+                val rawUrl = obj.optString("url").ifBlank { obj.optString("webpage_url") }
+                val finalUrl = when {
+                    rawUrl.startsWith("http") -> rawUrl
+                    id.isNotBlank() -> "https://www.youtube.com/watch?v=$id"
+                    else -> ""
+                }
+                if (finalUrl.isNotBlank() && !entryTitle.equals("[Private video]", true) &&
+                    !entryTitle.equals("[Deleted video]", true)
+                ) {
+                    entries.add(PlaylistEntry(id = id, title = entryTitle, url = finalUrl))
+                }
+            }
+        }
+        PlaylistPreview(title = title, entries = entries)
+    }
+
     suspend fun downloadMp3(
         url: String,
         qualityKbps: String,
@@ -36,6 +81,7 @@ class YoutubeDownloader {
         onProgress: (Float, String) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
         val request = YoutubeDLRequest(url.trim()).apply {
+            requestNoPlaylist(this)
             applyYoutubeClientArgs(this)
             addOption("-f", "bestaudio/best")
             addOption("-x")
@@ -44,6 +90,10 @@ class YoutubeDownloader {
             addOption("--embed-metadata")
             addOption("--embed-thumbnail")
             addOption("--convert-thumbnails", "jpg")
+            addOption("--write-subs")
+            addOption("--write-auto-subs")
+            addOption("--sub-langs", "zh-Hant,zh-TW,zh-Hans,en,ja")
+            addOption("--sub-format", "vtt")
             addOption("-o", "${outputDir.absolutePath}/%(title).100s.%(ext)s")
         }
 
@@ -62,5 +112,9 @@ class YoutubeDownloader {
     suspend fun updateEngine(context: android.content.Context): String = withContext(Dispatchers.IO) {
         val status = YoutubeDL.getInstance().updateYoutubeDL(context)
         status?.name ?: "DONE"
+    }
+
+    private fun requestNoPlaylist(request: YoutubeDLRequest) {
+        request.addOption("--no-playlist")
     }
 }

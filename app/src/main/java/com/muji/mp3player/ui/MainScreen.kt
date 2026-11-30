@@ -20,9 +20,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Favorite
@@ -79,10 +82,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import com.muji.mp3player.lyrics.LyricsResult
 import com.muji.mp3player.model.AudioTrack
 import com.muji.mp3player.model.Playlist
 import com.muji.mp3player.ui.theme.MujiColors
 import java.io.File
+import kotlin.math.max
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -129,6 +134,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 DownloadTab(
                     state = state,
                     onUrlChange = viewModel::updateUrl,
+                    onTogglePlaylistMode = viewModel::setDownloadWholePlaylist,
                     onFetchInfo = viewModel::fetchPreview,
                     onSelectQuality = viewModel::selectQuality,
                     onDownload = viewModel::downloadMp3
@@ -171,6 +177,8 @@ fun MainScreen(viewModel: MainViewModel) {
                 playbackSpeed = state.playbackSpeed,
                 sleepTimerRemainingSec = state.sleepTimerRemainingSec,
                 sleepAfterCurrentTrack = state.sleepAfterCurrentTrack,
+                lyricsResult = state.lyricsResult,
+                isLoadingLyrics = state.isLoadingLyrics,
                 onSeek = viewModel::seekTo,
                 onSkipBy = viewModel::skipBy,
                 onTogglePlay = viewModel::togglePlayPause,
@@ -182,6 +190,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 onSelectSpeed = viewModel::setPlaybackSpeed,
                 onSetSleepMinutes = viewModel::setSleepTimerMinutes,
                 onSetSleepAfterTrack = viewModel::setSleepAfterCurrentTrack,
+                onRefreshLyrics = { viewModel.loadLyricsForTrack(state.currentTrack!!, forceRefresh = true) },
                 onClose = { showFullPlayer = false }
             )
         }
@@ -312,6 +321,7 @@ private fun TabCell(
 private fun DownloadTab(
     state: MainUiState,
     onUrlChange: (String) -> Unit,
+    onTogglePlaylistMode: (Boolean) -> Unit,
     onFetchInfo: () -> Unit,
     onSelectQuality: (String) -> Unit,
     onDownload: () -> Unit
@@ -392,6 +402,42 @@ private fun DownloadTab(
                             color = MujiColors.InkPrimary,
                             fontSize = 12.sp
                         )
+                    }
+                }
+
+                if (state.isPlaylistUrl) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                    ) {
+                        listOf(true to "下載整個播放清單", false to "僅下載目前影片").forEachIndexed { idx, (whole, label) ->
+                            val active = state.downloadWholePlaylist == whole
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(if (active) Color.White else MujiColors.PaperBg)
+                                    .clickable(enabled = !state.isDownloading) { onTogglePlaylistMode(whole) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (active) MujiColors.MujiRed else MujiColors.InkSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+                                )
+                            }
+                            if (idx == 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(34.dp)
+                                        .background(MujiColors.Hairline)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -968,6 +1014,8 @@ private fun FullPlayerSheet(
     playbackSpeed: Float,
     sleepTimerRemainingSec: Int?,
     sleepAfterCurrentTrack: Boolean,
+    lyricsResult: LyricsResult?,
+    isLoadingLyrics: Boolean,
     onSeek: (Long) -> Unit,
     onSkipBy: (Long) -> Unit,
     onTogglePlay: () -> Unit,
@@ -979,9 +1027,11 @@ private fun FullPlayerSheet(
     onSelectSpeed: (Float) -> Unit,
     onSetSleepMinutes: (Int?) -> Unit,
     onSetSleepAfterTrack: () -> Unit,
+    onRefreshLyrics: () -> Unit,
     onClose: () -> Unit
 ) {
     var showSleepDialog by remember { mutableStateOf(false) }
+    var showLyricsView by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -995,12 +1045,28 @@ private fun FullPlayerSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "NOW PLAYING",
-                color = MujiColors.InkMuted,
-                fontSize = 11.sp,
-                letterSpacing = 1.5.sp
-            )
+            Row(
+                modifier = Modifier
+                    .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                    .background(MujiColors.PaperBg, RoundedCornerShape(2.dp))
+            ) {
+                listOf(false to "封面", true to "歌詞").forEach { (isLyrics, label) ->
+                    val active = showLyricsView == isLyrics
+                    Box(
+                        modifier = Modifier
+                            .background(if (active) MujiColors.CardBg else MujiColors.PaperBg)
+                            .clickable { showLyricsView = isLyrics }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) MujiColors.MujiRed else MujiColors.InkSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+                        )
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { showSleepDialog = true }) {
                     Icon(
@@ -1036,12 +1102,22 @@ private fun FullPlayerSheet(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
-        TrackCoverThumb(
-            coverPath = track.coverPath,
-            isCurrent = true,
-            isPlaying = isPlaying,
-            sizeDp = 220
-        )
+        if (showLyricsView) {
+            SyncedLyricsPanel(
+                lyricsResult = lyricsResult,
+                isLoading = isLoadingLyrics,
+                positionMs = positionMs,
+                onSeek = onSeek,
+                onRefresh = onRefreshLyrics
+            )
+        } else {
+            TrackCoverThumb(
+                coverPath = track.coverPath,
+                isCurrent = true,
+                isPlaying = isPlaying,
+                sizeDp = 220
+            )
+        }
 
         Spacer(modifier = Modifier.height(22.dp))
         Row(
@@ -1379,6 +1455,76 @@ private fun AddToPlaylistDialog(
             }
         }
     )
+}
+
+@Composable
+private fun SyncedLyricsPanel(
+    lyricsResult: LyricsResult?,
+    isLoading: Boolean,
+    positionMs: Long,
+    onSeek: (Long) -> Unit,
+    onRefresh: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    val lines = lyricsResult?.lines.orEmpty()
+    val activeIndex = if (lyricsResult?.isSynced == true && lines.isNotEmpty()) {
+        lines.indexOfLast { it.timeMs <= positionMs }
+    } else -1
+
+    LaunchedEffect(activeIndex) {
+        if (activeIndex >= 0) {
+            listState.animateScrollToItem(max(0, activeIndex - 2))
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(220.dp)
+            .background(MujiColors.CardBg, RoundedCornerShape(4.dp))
+            .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            isLoading -> {
+                Text("正在搜尋同步歌詞…", color = MujiColors.InkMuted, fontSize = 13.sp)
+            }
+            lines.isEmpty() -> {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("找不到對應歌詞", color = MujiColors.InkSecondary, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(onClick = onRefresh) {
+                        Text("重新搜尋歌詞", color = MujiColors.MujiRed, fontSize = 12.sp)
+                    }
+                }
+            }
+            else -> {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(lines) { index, line ->
+                        val isActive = index == activeIndex
+                        Text(
+                            text = line.text,
+                            color = if (isActive) MujiColors.MujiRed else MujiColors.InkSecondary,
+                            fontSize = if (isActive) 15.sp else 13.sp,
+                            fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = lyricsResult?.isSynced == true) {
+                                    onSeek(line.timeMs)
+                                }
+                                .padding(vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun formatSeconds(seconds: Long): String {

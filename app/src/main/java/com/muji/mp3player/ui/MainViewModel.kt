@@ -15,6 +15,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.muji.mp3player.MujiApp
 import com.muji.mp3player.data.AudioRepository
 import com.muji.mp3player.downloader.YoutubeDownloader
+import com.muji.mp3player.lyrics.LyricsRepository
+import com.muji.mp3player.lyrics.LyricsResult
 import com.muji.mp3player.model.AudioTrack
 import com.muji.mp3player.model.Playlist
 import com.muji.mp3player.model.VideoPreview
@@ -34,6 +36,8 @@ enum class LibraryFilter {
 
 data class MainUiState(
     val urlInput: String = "",
+    val isPlaylistUrl: Boolean = false,
+    val downloadWholePlaylist: Boolean = true,
     val selectedQuality: String = "192",
     val isFetchingInfo: Boolean = false,
     val preview: VideoPreview? = null,
@@ -54,7 +58,9 @@ data class MainUiState(
     val repeatMode: Int = Player.REPEAT_MODE_ALL,
     val playbackSpeed: Float = 1.0f,
     val sleepTimerRemainingSec: Int? = null,
-    val sleepAfterCurrentTrack: Boolean = false
+    val sleepAfterCurrentTrack: Boolean = false,
+    val lyricsResult: LyricsResult? = null,
+    val isLoadingLyrics: Boolean = false
 ) {
     val filteredTracks: List<AudioTrack>
         get() = when (activeFilter) {
@@ -69,6 +75,7 @@ data class MainUiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = AudioRepository(application)
+    private val lyricsRepository = LyricsRepository(application)
     private val downloader = YoutubeDownloader()
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -77,6 +84,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var sleepTimerJob: Job? = null
+    private var lyricsJob: Job? = null
 
     init {
         refreshLibrary()
@@ -118,6 +126,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 durationMs = controller.duration.coerceAtLeast(0L)
                             )
                         }
+                        matched?.let { loadLyricsForTrack(it) }
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -152,13 +161,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                delay(400)
+                delay(250)
             }
         }
     }
 
     fun updateUrl(url: String) {
-        _uiState.update { it.copy(urlInput = url, errorMessage = null, infoMessage = null) }
+        val hasPlaylist = url.contains("list=", ignoreCase = true)
+        _uiState.update {
+            it.copy(
+                urlInput = url,
+                isPlaylistUrl = hasPlaylist,
+                errorMessage = null,
+                infoMessage = null
+            )
+        }
+    }
+
+    fun setDownloadWholePlaylist(whole: Boolean) {
+        _uiState.update { it.copy(downloadWholePlaylist = whole) }
     }
 
     fun selectQuality(quality: String) {
@@ -200,8 +221,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isFetchingInfo = true, errorMessage = null, infoMessage = null) }
             try {
-                val info = downloader.fetchVideoInfo(url)
-                _uiState.update { it.copy(isFetchingInfo = false, preview = info) }
+                if (_uiState.value.isPlaylistUrl && _uiState.value.downloadWholePlaylist) {
+                    val pl = downloader.fetchPlaylistInfo(url)
+                    _uiState.update {
+                        it.copy(
+                            isFetchingInfo = false,
+                            preview = VideoPreview(
+                                id = "",
+                                title = "播放清單：${pl.title}",
+                                uploader = "共 ${pl.entries.size} 首曲目",
+                                durationSeconds = 0L,
+                                thumbnailUrl = ""
+                            )
+                        )
+                    }
+                } else {
+                    val info = downloader.fetchVideoInfo(url)
+                    _uiState.update { it.copy(isFetchingInfo = false, preview = info) }
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -227,6 +264,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (_uiState.value.isDownloading) return
 
+        val shouldDownloadPlaylist = _uiState.value.isPlaylistUrl && _uiState.value.downloadWholePlaylist
+        if (shouldDownloadPlaylist) {
+            downloadPlaylistBatch(url)
+        } else {
+            downloadSingleTrack(url)
+        }
+    }
+
+    private fun downloadSingleTrack(url: String) {
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -267,6 +313,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isDownloading = false,
                         errorMessage = "下載失敗：${e.localizedMessage ?: "未知錯誤"}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun downloadPlaylistBatch(url: String) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDownloading = true,
+                    downloadProgress = 0f,
+                    downloadStatusText = "正在解析播放清單…",
+                    errorMessage = null,
+                    infoMessage = null
+                )
+            }
+            try {
+                val playlistInfo = downloader.fetchPlaylistInfo(url)
+                if (playlistInfo.entries.isEmpty()) {
+                    throw IllegalStateException("播放清單內找不到可下載的影片")
+                }
+
+                val musicDir = repository.getMusicDirectory()
+                val existingIds = repository.loadLibrary().first.map { it.id }.toSet()
+                val createdPlaylist = repository.createPlaylist(playlistInfo.title)
+
+                var successCount = 0
+                val total = playlistInfo.entries.size
+
+                playlistInfo.entries.forEachIndexed { idx, entry ->
+                    _uiState.update {
+                        it.copy(
+                            downloadStatusText = "正在下載第 ${idx + 1} / $total 首：${entry.title}"
+                        )
+                    }
+                    runCatching {
+                        downloader.downloadMp3(
+                            url = entry.url,
+                            qualityKbps = _uiState.value.selectedQuality,
+                            outputDir = musicDir
+                        ) { pct, _ ->
+                            val overall = ((idx + pct / 100f) / total.toFloat()) * 100f
+                            _uiState.update {
+                                it.copy(downloadProgress = overall.coerceIn(0f, 99f))
+                            }
+                        }
+                        successCount++
+                    }
+                }
+
+                val (allTracks, _) = repository.loadLibrary()
+                allTracks.filter { it.id !in existingIds }.forEach { newTrack ->
+                    repository.addTrackToPlaylist(createdPlaylist.id, newTrack.id)
+                }
+                refreshLibrary()
+
+                _uiState.update {
+                    it.copy(
+                        isDownloading = false,
+                        downloadProgress = 100f,
+                        downloadStatusText = "播放清單下載完成（成功 $successCount / $total 首）",
+                        infoMessage = "已自動建立歌單「${playlistInfo.title}」並加入音樂庫"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isDownloading = false,
+                        errorMessage = "播放清單下載失敗：${e.localizedMessage ?: "未知錯誤"}"
                     )
                 }
             }
@@ -314,6 +430,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 durationMs = track.durationMs,
                 positionMs = 0L
             )
+        }
+        loadLyricsForTrack(track)
+    }
+
+    fun loadLyricsForTrack(track: AudioTrack, forceRefresh: Boolean = false) {
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingLyrics = true, lyricsResult = null) }
+            val result = lyricsRepository.getLyrics(track, forceRefresh = forceRefresh)
+            _uiState.update { it.copy(isLoadingLyrics = false, lyricsResult = result) }
         }
     }
 
@@ -453,6 +579,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         sleepTimerJob?.cancel()
+        lyricsJob?.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()
     }
