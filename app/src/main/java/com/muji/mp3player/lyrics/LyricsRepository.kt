@@ -32,7 +32,7 @@ class LyricsRepository(context: Context) {
         } else {
             File(track.filePath).nameWithoutExtension
         }
-        return File(lyricsDir, "${rawName.hashCode()}.lrc")
+        return File(lyricsDir, "v2_${rawName.hashCode()}.lrc")
     }
 
     suspend fun getLyrics(track: AudioTrack, forceRefresh: Boolean = false): LyricsResult? =
@@ -89,11 +89,12 @@ class LyricsRepository(context: Context) {
         }
 
     private fun fetchFromLrcLib(track: AudioTrack): Pair<String, Boolean>? {
-        val cleanTitle = cleanQueryText(track.title)
-        val cleanArtist = cleanQueryText(track.artist)
+        val prefersChinese = containsChinese(track.title) || containsChinese(track.artist)
+        val cleanTitle = extractCoreTitle(track.title, prefersChinese)
+        val cleanArtist = extractCoreArtist(track.artist, prefersChinese)
         val durationSec = (track.durationMs / 1000L).coerceAtLeast(0L)
 
-        // Try /api/get first if duration > 0
+        // 1. Try /api/get first if duration > 0
         if (durationSec > 0 && cleanArtist.isNotBlank()) {
             val url = "https://lrclib.net/api/get?track_name=${encode(cleanTitle)}" +
                 "&artist_name=${encode(cleanArtist)}&duration=$durationSec"
@@ -101,35 +102,86 @@ class LyricsRepository(context: Context) {
                 runCatching {
                     val obj = JSONObject(body)
                     val synced = obj.optString("syncedLyrics")
-                    if (synced.isNotBlank()) return synced to true
+                    if (synced.isNotBlank() && (!prefersChinese || containsChinese(synced))) {
+                        return synced to true
+                    }
                     val plain = obj.optString("plainLyrics")
-                    if (plain.isNotBlank()) return plain to false
+                    if (plain.isNotBlank() && (!prefersChinese || containsChinese(plain))) {
+                        return plain to false
+                    }
                 }
             }
         }
 
-        // Fallback to /api/search
-        val query = if (cleanArtist.isNotBlank() && !cleanArtist.equals("YouTube", ignoreCase = true)) {
-            "$cleanTitle $cleanArtist"
-        } else {
-            cleanTitle
-        }
-        val searchUrl = "https://lrclib.net/api/search?q=${encode(query)}"
-        httpGet(searchUrl)?.let { body ->
-            runCatching {
-                val arr = JSONArray(body)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val synced = obj.optString("syncedLyrics")
-                    if (synced.isNotBlank()) return synced to true
-                }
-                if (arr.length() > 0) {
-                    val plain = arr.getJSONObject(0).optString("plainLyrics")
-                    if (plain.isNotBlank()) return plain to false
+        // 2. Fallback to /api/search with language preference
+        val queries = buildList {
+            if (cleanArtist.isNotBlank() && !cleanArtist.equals("YouTube", ignoreCase = true)) {
+                add("$cleanTitle $cleanArtist")
+            }
+            add(cleanTitle)
+        }.distinct()
+
+        for (query in queries) {
+            val searchUrl = "https://lrclib.net/api/search?q=${encode(query)}"
+            httpGet(searchUrl)?.let { body ->
+                runCatching {
+                    val arr = JSONArray(body)
+                    val items = (0 until arr.length()).map { arr.getJSONObject(it) }
+
+                    // Prefer synced lyrics in matching language first
+                    if (prefersChinese) {
+                        items.firstOrNull {
+                            val s = it.optString("syncedLyrics")
+                            s.isNotBlank() && containsChinese(s)
+                        }?.let { return it.optString("syncedLyrics") to true }
+
+                        items.firstOrNull {
+                            val p = it.optString("plainLyrics")
+                            p.isNotBlank() && containsChinese(p)
+                        }?.let { return it.optString("plainLyrics") to false }
+                    }
+
+                    items.firstOrNull { it.optString("syncedLyrics").isNotBlank() }
+                        ?.let { return it.optString("syncedLyrics") to true }
+
+                    items.firstOrNull { it.optString("plainLyrics").isNotBlank() }
+                        ?.let { return it.optString("plainLyrics") to false }
                 }
             }
         }
         return null
+    }
+
+    private fun containsChinese(text: String): Boolean =
+        text.any { it in '\u4E00'..'\u9FFF' }
+
+    private fun extractCoreTitle(raw: String, prefersChinese: Boolean): String {
+        val bracketed = Regex("""《([^》]+)》""").find(raw)?.groupValues?.getOrNull(1)
+        val base = (bracketed ?: raw)
+            .replace(Regex("""【[^】]*】|\[[^\]]*\]|\([^)]*\)"""), " ")
+            .replace(Regex("""\b(Official|Music|Video|MV|Lyrics|Audio|HD|4K)\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""[-–—|｜].*$"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+        if (prefersChinese) {
+            val cjkOnly = base.replace(Regex("""[A-Za-z0-9']+"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cjkOnly.length >= 2) return cjkOnly
+        }
+        return base.ifBlank { cleanQueryText(raw) }
+    }
+
+    private fun extractCoreArtist(raw: String, prefersChinese: Boolean): String {
+        val cleaned = cleanQueryText(raw)
+        if (prefersChinese) {
+            val cjkOnly = cleaned.replace(Regex("""[A-Za-z0-9']+"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cjkOnly.length >= 2) return cjkOnly
+        }
+        return cleaned
     }
 
     private fun httpGet(urlString: String): String? {
