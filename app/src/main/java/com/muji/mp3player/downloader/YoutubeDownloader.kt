@@ -11,7 +11,8 @@ class YoutubeDownloader {
 
     private fun applyYoutubeClientArgs(request: YoutubeDLRequest) {
         request.addOption("--no-playlist")
-        request.addOption("--extractor-args", "youtube:player_client=android_vr,tv_embedded,web")
+        request.addOption("--force-ipv4")
+        request.addOption("--extractor-args", "youtube:player_client=android,android_vr")
     }
 
     suspend fun fetchVideoInfo(url: String): VideoPreview = withContext(Dispatchers.IO) {
