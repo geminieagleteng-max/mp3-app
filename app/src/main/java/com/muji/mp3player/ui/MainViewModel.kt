@@ -13,6 +13,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.muji.mp3player.MujiApp
+import com.muji.mp3player.audio.AmbientNoiseEngine
+import com.muji.mp3player.audio.AmbientType
 import com.muji.mp3player.data.AudioRepository
 import com.muji.mp3player.data.StorageConfig
 import com.muji.mp3player.data.StorageMode
@@ -63,7 +65,10 @@ data class MainUiState(
     val sleepAfterCurrentTrack: Boolean = false,
     val lyricsResult: LyricsResult? = null,
     val isLoadingLyrics: Boolean = false,
-    val storageConfig: StorageConfig = StorageConfig()
+    val storageConfig: StorageConfig = StorageConfig(),
+    val selectedTab: Int = 0,
+    val ambientType: AmbientType = AmbientType.NONE,
+    val ambientVolume: Float = 0.35f
 ) {
     val filteredTracks: List<AudioTrack>
         get() = when (activeFilter) {
@@ -80,6 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = AudioRepository(application)
     private val lyricsRepository = LyricsRepository(application)
     private val downloader = YoutubeDownloader()
+    private val ambientEngine = AmbientNoiseEngine()
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -607,9 +613,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectTab(tab: Int) {
+        _uiState.update { it.copy(selectedTab = tab) }
+    }
+
+    fun handleSharedText(sharedText: String) {
+        val urlMatch = Regex("""https?://[^\s]+""").find(sharedText)?.value ?: return
+        val hasPlaylist = urlMatch.contains("list=", ignoreCase = true)
+        _uiState.update {
+            it.copy(
+                selectedTab = 1,
+                urlInput = urlMatch,
+                isPlaylistUrl = hasPlaylist,
+                errorMessage = null,
+                infoMessage = "已從分享帶入連結，可點擊下載 MP3"
+            )
+        }
+        fetchPreview()
+    }
+
+    fun setAmbientType(type: AmbientType) {
+        _uiState.update { it.copy(ambientType = type) }
+        ambientEngine.setVolume(_uiState.value.ambientVolume)
+        ambientEngine.start(type)
+    }
+
+    fun setAmbientVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        _uiState.update { it.copy(ambientVolume = clamped) }
+        ambientEngine.setVolume(clamped)
+    }
+
     override fun onCleared() {
         sleepTimerJob?.cancel()
         lyricsJob?.cancel()
+        ambientEngine.stop()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()
     }

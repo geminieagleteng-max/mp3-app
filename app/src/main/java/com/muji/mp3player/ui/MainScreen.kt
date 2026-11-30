@@ -6,6 +6,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -103,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import com.muji.mp3player.audio.AmbientType
 import com.muji.mp3player.data.StorageConfig
 import com.muji.mp3player.data.StorageMode
 import com.muji.mp3player.lyrics.LyricsResult
@@ -113,14 +119,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.max
+import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(viewModel: MainViewModel) {
     val state by viewModel.uiState.collectAsState()
-    var selectedTab by remember { mutableIntStateOf(0) }
     var showFullPlayer by remember { mutableStateOf(false) }
     var showSplash by remember { mutableStateOf(true) }
+    var showAmbientDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MujiColors.PaperBg,
@@ -146,17 +153,21 @@ fun MainScreen(viewModel: MainViewModel) {
                 .padding(horizontal = 20.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
-            MujiHeader(onUpdateEngine = { viewModel.updateEngine() })
+            MujiHeader(
+                ambientType = state.ambientType,
+                onOpenAmbient = { showAmbientDialog = true },
+                onUpdateEngine = { viewModel.updateEngine() }
+            )
             Spacer(modifier = Modifier.height(10.dp))
 
             MujiTabSwitcher(
-                selectedTab = selectedTab,
+                selectedTab = state.selectedTab,
                 trackCount = state.tracks.size,
-                onSelect = { selectedTab = it }
+                onSelect = viewModel::selectTab
             )
             Spacer(modifier = Modifier.height(14.dp))
 
-            if (selectedTab == 0) {
+            if (state.selectedTab == 0) {
                 LibraryTab(
                     state = state,
                     onSelectFilter = viewModel::setFilter,
@@ -236,6 +247,16 @@ fun MainScreen(viewModel: MainViewModel) {
         exit = fadeOut(animationSpec = tween(420))
     ) {
         HiroiSplashOverlay(onFinished = { showSplash = false })
+    }
+
+    if (showAmbientDialog) {
+        AmbientMixerDialog(
+            currentType = state.ambientType,
+            volume = state.ambientVolume,
+            onSelectType = viewModel::setAmbientType,
+            onVolumeChange = viewModel::setAmbientVolume,
+            onDismiss = { showAmbientDialog = false }
+        )
     }
 }
 
@@ -363,7 +384,11 @@ private fun HiroiLogoMark(sizeDp: Int = 26) {
 }
 
 @Composable
-private fun MujiHeader(onUpdateEngine: () -> Unit) {
+private fun MujiHeader(
+    ambientType: AmbientType,
+    onOpenAmbient: () -> Unit,
+    onUpdateEngine: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -387,12 +412,23 @@ private fun MujiHeader(onUpdateEngine: () -> Unit) {
                 letterSpacing = 1.5.sp
             )
         }
-        TextButton(onClick = onUpdateEngine) {
-            Text(
-                text = "更新引擎",
-                color = MujiColors.InkSecondary,
-                fontSize = 12.sp
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onOpenAmbient) {
+                val active = ambientType != AmbientType.NONE
+                Text(
+                    text = if (active) "環境音·${ambientType.label}" else "環境音",
+                    color = if (active) MujiColors.MujiRed else MujiColors.InkSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+                )
+            }
+            TextButton(onClick = onUpdateEngine) {
+                Text(
+                    text = "更新引擎",
+                    color = MujiColors.InkSecondary,
+                    fontSize = 12.sp
+                )
+            }
         }
     }
 }
@@ -1333,7 +1369,9 @@ private fun FullPlayerSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        MinimalistWaveBar(isPlaying = isPlaying)
+        Spacer(modifier = Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -1846,6 +1884,127 @@ private fun StorageOptionRow(
             Text(subtitle, color = MujiColors.InkMuted, fontSize = 11.sp)
         }
     }
+}
+
+@Composable
+private fun MinimalistWaveBar(isPlaying: Boolean) {
+    val infiniteTransition = rememberInfiniteTransition(label = "wave")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "phase"
+    )
+
+    val barCount = 28
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(22.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 0 until barCount) {
+            val factor = if (isPlaying) {
+                val wave = 0.5f + 0.5f * sin(phase + i * 0.45f)
+                val envelope = 0.35f + 0.65f * sin((i.toFloat() / (barCount - 1)) * Math.PI).toFloat()
+                (0.15f + 0.85f * wave * envelope).coerceIn(0.15f, 1f)
+            } else {
+                0.15f
+            }
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height((20f * factor).dp)
+                    .background(
+                        color = if (isPlaying) MujiColors.MujiRed.copy(alpha = 0.72f) else MujiColors.Hairline,
+                        shape = RoundedCornerShape(1.dp)
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun AmbientMixerDialog(
+    currentType: AmbientType,
+    volume: Float,
+    onSelectType: (AmbientType) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MujiColors.CardBg,
+        title = { Text("無印環境白噪音混音", color = MujiColors.InkPrimary, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "可單獨開啟，或與 MP3 歌曲同時混播。",
+                    color = MujiColors.InkSecondary,
+                    fontSize = 12.sp
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                ) {
+                    AmbientType.entries.forEachIndexed { idx, type ->
+                        val active = currentType == type
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(if (active) MujiColors.CardBg else MujiColors.PaperBg)
+                                .clickable { onSelectType(type) }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = type.label,
+                                color = if (active) MujiColors.MujiRed else MujiColors.InkSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+                            )
+                        }
+                        if (idx < AmbientType.entries.size - 1) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(38.dp)
+                                    .background(MujiColors.Hairline)
+                            )
+                        }
+                    }
+                }
+                if (currentType != AmbientType.NONE) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "環境音音量：${(volume * 100).toInt()}%",
+                        color = MujiColors.InkSecondary,
+                        fontSize = 12.sp
+                    )
+                    Slider(
+                        value = volume,
+                        onValueChange = onVolumeChange,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MujiColors.MujiRed,
+                            activeTrackColor = MujiColors.MujiRed,
+                            inactiveTrackColor = MujiColors.Hairline
+                        )
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("完成", color = MujiColors.MujiRed)
+            }
+        }
+    )
 }
 
 private fun formatSeconds(seconds: Long): String {
