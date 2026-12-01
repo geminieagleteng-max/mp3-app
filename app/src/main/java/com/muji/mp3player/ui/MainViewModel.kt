@@ -479,6 +479,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun switchNextLyricsCandidate() {
+        val track = _uiState.value.currentTrack ?: return
+        val current = _uiState.value.lyricsResult ?: return
+        if (current.candidates.size <= 1) {
+            loadLyricsForTrack(track, forceRefresh = true)
+            return
+        }
+        val nextIdx = (current.activeCandidateIndex + 1) % current.candidates.size
+        viewModelScope.launch {
+            val switched = lyricsRepository.switchCandidate(track, current, nextIdx)
+            if (switched != null) {
+                _uiState.update { it.copy(lyricsResult = switched) }
+            }
+        }
+    }
+
+    fun adjustLyricsOffset(deltaMs: Long) {
+        val track = _uiState.value.currentTrack ?: return
+        val current = _uiState.value.lyricsResult ?: return
+        val newOffset = current.offsetMs + deltaMs
+        viewModelScope.launch {
+            val updated = lyricsRepository.updateOffset(track, current, newOffset)
+            _uiState.update { it.copy(lyricsResult = updated) }
+        }
+    }
+
     fun togglePlayPause() {
         val player = mediaController ?: return
         if (player.isPlaying) player.pause() else player.play()

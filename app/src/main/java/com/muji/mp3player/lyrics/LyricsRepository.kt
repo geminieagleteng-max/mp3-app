@@ -1,8 +1,12 @@
 package com.muji.mp3player.lyrics
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import com.muji.mp3player.model.AudioTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,19 +14,43 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 data class LyricLine(
     val timeMs: Long,
     val text: String
 )
 
+data class LyricCandidate(
+    val id: String,
+    val rawLrc: String,
+    val isSynced: Boolean,
+    val source: String,
+    val score: Double
+)
+
 data class LyricsResult(
     val lines: List<LyricLine>,
     val isSynced: Boolean,
-    val source: String
+    val source: String,
+    val offsetMs: Long = 0L,
+    val rawLrc: String = "",
+    val candidates: List<LyricCandidate> = emptyList(),
+    val activeCandidateIndex: Int = 0
 )
 
-class LyricsRepository(context: Context) {
+private data class TrackFeatures(
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationSec: Long,
+    val versionTag: String?,
+    val prefersChinese: Boolean
+)
+
+class LyricsRepository(private val context: Context) {
 
     private val lyricsDir = File(context.filesDir, "lyrics").apply { if (!exists()) mkdirs() }
 
@@ -32,164 +60,320 @@ class LyricsRepository(context: Context) {
         } else {
             File(track.filePath).nameWithoutExtension
         }
-        return File(lyricsDir, "v2_${rawName.hashCode()}.lrc")
+        return File(lyricsDir, "v3_${rawName.hashCode()}.lrc")
     }
 
     suspend fun getLyrics(track: AudioTrack, forceRefresh: Boolean = false): LyricsResult? =
         withContext(Dispatchers.IO) {
             val cacheFile = cacheFileFor(track)
+
+            // Stage 1: Check local .lrc cache (unless forced refresh)
             if (!forceRefresh && cacheFile.exists() && cacheFile.length() > 0) {
                 val cached = cacheFile.readText()
-                val parsed = parseLrc(cached)
-                if (parsed.isNotEmpty()) {
-                    return@withContext LyricsResult(parsed, isSynced = true, source = "本機快取")
-                }
-                val plainLines = cached.lines().filter { it.isNotBlank() }
-                    .map { LyricLine(0L, it.trim()) }
-                if (plainLines.isNotEmpty()) {
-                    return@withContext LyricsResult(plainLines, isSynced = false, source = "本機快取")
-                }
+                buildResultFromRaw(
+                    raw = cached,
+                    source = "本機快取",
+                    candidates = listOf(LyricCandidate("cached", cached, isLikelySynced(cached), "本機快取", 100.0)),
+                    activeIdx = 0
+                )?.let { return@withContext it }
             }
 
-            // 1. Try LRCLIB exact match & search
-            val lrcFromApi = fetchFromLrcLib(track)
-            if (lrcFromApi != null) {
-                cacheFile.writeText(lrcFromApi.first)
-                val parsed = parseLrc(lrcFromApi.first)
-                if (parsed.isNotEmpty()) {
-                    return@withContext LyricsResult(parsed, isSynced = true, source = "LRCLIB")
-                }
-                val plain = lrcFromApi.first.lines().filter { it.isNotBlank() }
-                    .map { LyricLine(0L, it.trim()) }
-                if (plain.isNotEmpty()) {
-                    return@withContext LyricsResult(plain, isSynced = false, source = "LRCLIB (純文字)")
-                }
-            }
+            // Stage 1b: Extract track features (ID3 + Filename fallback)
+            val features = extractTrackFeatures(track)
 
-            // 2. Fallback: look for .vtt subtitle downloaded alongside MP3
-            val mp3File = File(track.filePath)
-            val parentDir = mp3File.parentFile
-            val baseName = mp3File.nameWithoutExtension
-            val vttFile = parentDir?.listFiles { f ->
-                f.isFile && f.name.startsWith(baseName) && f.extension.equals("vtt", ignoreCase = true)
-            }?.firstOrNull()
+            // Stage 1c: Check embedded ID3 USLT/SYLT-like text or local VTT subtitles
+            val localCandidates = mutableListOf<LyricCandidate>()
+            findLocalVttCandidate(track)?.let { localCandidates.add(it) }
 
-            if (vttFile != null) {
-                val convertedLrc = convertVttToLrc(vttFile.readText())
-                if (convertedLrc.isNotBlank()) {
-                    cacheFile.writeText(convertedLrc)
-                    val parsed = parseLrc(convertedLrc)
-                    if (parsed.isNotEmpty()) {
-                        return@withContext LyricsResult(parsed, isSynced = true, source = "YouTube 字幕")
-                    }
-                }
-            }
+            // Stage 2: Concurrent multi-query to LRCLIB
+            val remoteCandidates = fetchCandidatesConcurrently(features)
+            val allRaw = localCandidates + remoteCandidates
 
-            null
+            // Stage 3: Dual filtering (external + internal) & weighted scoring
+            val ranked = allRaw
+                .distinctBy { it.rawLrc.trim() }
+                .filter { passesInternalSanity(it.rawLrc, it.isSynced) }
+                .sortedByDescending { it.score }
+                .take(5)
+
+            if (ranked.isEmpty()) return@withContext null
+
+            val best = ranked.first()
+            cacheFile.writeText(best.rawLrc)
+            buildResultFromRaw(
+                raw = best.rawLrc,
+                source = best.source,
+                candidates = ranked,
+                activeIdx = 0
+            )
         }
 
-    private fun fetchFromLrcLib(track: AudioTrack): Pair<String, Boolean>? {
-        val prefersChinese = containsChinese(track.title) || containsChinese(track.artist)
-        val cleanTitle = extractCoreTitle(track.title, prefersChinese)
-        val cleanArtist = extractCoreArtist(track.artist, prefersChinese)
-        val durationSec = (track.durationMs / 1000L).coerceAtLeast(0L)
+    suspend fun switchCandidate(track: AudioTrack, current: LyricsResult, nextIndex: Int): LyricsResult? =
+        withContext(Dispatchers.IO) {
+            val candidates = current.candidates
+            if (candidates.isEmpty() || nextIndex !in candidates.indices) return@withContext null
+            val chosen = candidates[nextIndex]
+            cacheFileFor(track).writeText(chosen.rawLrc)
+            buildResultFromRaw(
+                raw = chosen.rawLrc,
+                source = chosen.source,
+                candidates = candidates,
+                activeIdx = nextIndex
+            )
+        }
 
-        // 1. Try /api/get first if duration > 0
-        if (durationSec > 0 && cleanArtist.isNotBlank()) {
-            val url = "https://lrclib.net/api/get?track_name=${encode(cleanTitle)}" +
-                "&artist_name=${encode(cleanArtist)}&duration=$durationSec"
-            httpGet(url)?.let { body ->
-                runCatching {
-                    val obj = JSONObject(body)
-                    val synced = obj.optString("syncedLyrics")
-                    if (synced.isNotBlank() && (!prefersChinese || containsChinese(synced))) {
-                        return synced to true
-                    }
-                    val plain = obj.optString("plainLyrics")
-                    if (plain.isNotBlank() && (!prefersChinese || containsChinese(plain))) {
-                        return plain to false
-                    }
-                }
+    suspend fun updateOffset(track: AudioTrack, current: LyricsResult, newOffsetMs: Long): LyricsResult =
+        withContext(Dispatchers.IO) {
+            val updatedRaw = applyOffsetTag(current.rawLrc, newOffsetMs)
+            cacheFileFor(track).writeText(updatedRaw)
+            val updatedCandidates = current.candidates.mapIndexed { idx, c ->
+                if (idx == current.activeCandidateIndex) c.copy(rawLrc = updatedRaw) else c
+            }
+            buildResultFromRaw(
+                raw = updatedRaw,
+                source = current.source,
+                candidates = updatedCandidates,
+                activeIdx = current.activeCandidateIndex
+            ) ?: current.copy(offsetMs = newOffsetMs, rawLrc = updatedRaw)
+        }
+
+    private fun extractTrackFeatures(track: AudioTrack): TrackFeatures {
+        var album = ""
+        var id3Title = ""
+        var id3Artist = ""
+        var id3DurationSec = track.durationMs / 1000L
+
+        val retriever = MediaMetadataRetriever()
+        runCatching {
+            if (track.filePath.startsWith("content://")) {
+                retriever.setDataSource(context, Uri.parse(track.filePath))
+            } else {
+                retriever.setDataSource(track.filePath)
+            }
+            id3Title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE).orEmpty()
+            id3Artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty()
+            album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty()
+            val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (durMs > 0) id3DurationSec = durMs / 1000L
+        }
+        runCatching { retriever.release() }
+
+        var rawTitle = track.title.ifBlank { id3Title }
+        var rawArtist = track.artist.ifBlank { id3Artist }
+
+        // Regex fallback if artist is generic/missing and title is "Artist - Title"
+        if ((rawArtist.isBlank() || rawArtist.equals("YouTube Audio", true)) && rawTitle.contains(" - ")) {
+            val parts = rawTitle.split(" - ", limit = 2)
+            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                rawArtist = parts[0].trim()
+                rawTitle = parts[1].trim()
             }
         }
 
-        // 2. Fallback to /api/search with language preference
-        val queries = buildList {
-            if (cleanArtist.isNotBlank() && !cleanArtist.equals("YouTube", ignoreCase = true)) {
-                add("$cleanTitle $cleanArtist")
+        val versionMatch = VERSION_REGEX.find(rawTitle)?.value?.lowercase()
+        val prefersChinese = containsChinese(rawTitle) || containsChinese(rawArtist)
+        val cleanTitle = extractCoreTitle(rawTitle, prefersChinese, versionMatch)
+        val cleanArtist = extractCoreArtist(rawArtist, prefersChinese)
+
+        return TrackFeatures(
+            title = cleanTitle,
+            artist = cleanArtist,
+            album = album.trim(),
+            durationSec = id3DurationSec.coerceAtLeast(0L),
+            versionTag = versionMatch,
+            prefersChinese = prefersChinese
+        )
+    }
+
+    private suspend fun fetchCandidatesConcurrently(features: TrackFeatures): List<LyricCandidate> =
+        coroutineScope {
+            val exactJob = async {
+                if (features.durationSec > 0 && features.artist.isNotBlank()) {
+                    fetchExactFromLrcLib(features)
+                } else emptyList()
             }
-            add(cleanTitle)
-        }.distinct()
-
-        for (query in queries) {
-            val searchUrl = "https://lrclib.net/api/search?q=${encode(query)}"
-            httpGet(searchUrl)?.let { body ->
-                runCatching {
-                    val arr = JSONArray(body)
-                    val items = (0 until arr.length()).map { arr.getJSONObject(it) }
-
-                    // Prefer synced lyrics in matching language first
-                    if (prefersChinese) {
-                        items.firstOrNull {
-                            val s = it.optString("syncedLyrics")
-                            s.isNotBlank() && containsChinese(s)
-                        }?.let { return it.optString("syncedLyrics") to true }
-
-                        items.firstOrNull {
-                            val p = it.optString("plainLyrics")
-                            p.isNotBlank() && containsChinese(p)
-                        }?.let { return it.optString("plainLyrics") to false }
-                    }
-
-                    items.firstOrNull { it.optString("syncedLyrics").isNotBlank() }
-                        ?.let { return it.optString("syncedLyrics") to true }
-
-                    items.firstOrNull { it.optString("plainLyrics").isNotBlank() }
-                        ?.let { return it.optString("plainLyrics") to false }
-                }
+            val searchWithArtistJob = async {
+                if (features.artist.isNotBlank() && !features.artist.equals("YouTube", true)) {
+                    searchLrcLib("${features.title} ${features.artist}", features)
+                } else emptyList()
             }
+            val searchTitleOnlyJob = async {
+                searchLrcLib(features.title, features)
+            }
+            exactJob.await() + searchWithArtistJob.await() + searchTitleOnlyJob.await()
+        }
+
+    private fun fetchExactFromLrcLib(features: TrackFeatures): List<LyricCandidate> {
+        val url = "https://lrclib.net/api/get?track_name=${encode(features.title)}" +
+            "&artist_name=${encode(features.artist)}&duration=${features.durationSec}"
+        val body = httpGet(url) ?: return emptyList()
+        return runCatching {
+            val obj = JSONObject(body)
+            scoreLrcLibObject(obj, features, sourceLabel = "LRCLIB 精準")
+        }.getOrDefault(emptyList())
+    }
+
+    private fun searchLrcLib(query: String, features: TrackFeatures): List<LyricCandidate> {
+        val cleanQ = query.trim()
+        if (cleanQ.isBlank()) return emptyList()
+        val url = "https://lrclib.net/api/search?q=${encode(cleanQ)}"
+        val body = httpGet(url) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(body)
+            val list = mutableListOf<LyricCandidate>()
+            for (i in 0 until min(arr.length(), 15)) {
+                list.addAll(scoreLrcLibObject(arr.getJSONObject(i), features, sourceLabel = "LRCLIB"))
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    private fun scoreLrcLibObject(
+        obj: JSONObject,
+        features: TrackFeatures,
+        sourceLabel: String
+    ): List<LyricCandidate> {
+        val candDuration = obj.optDouble("duration", -1.0).toLong()
+        if (features.durationSec > 0 && candDuration > 0) {
+            val diff = abs(features.durationSec - candDuration)
+            if (diff > 25) return emptyList() // Eliminate mismatched versions
+        }
+
+        val candTitle = obj.optString("trackName")
+        val candArtist = obj.optString("artistName")
+        val candAlbum = obj.optString("albumName")
+
+        var baseScore = 0.0
+        baseScore += similarity(features.title, candTitle) * 45.0
+        if (features.artist.isNotBlank() && !features.artist.equals("YouTube", true)) {
+            baseScore += similarity(features.artist, candArtist) * 25.0
+        }
+        if (features.album.isNotBlank() && candAlbum.isNotBlank()) {
+            baseScore += similarity(features.album, candAlbum) * 5.0
+        }
+        if (features.durationSec > 0 && candDuration > 0) {
+            val diff = abs(features.durationSec - candDuration)
+            baseScore += when {
+                diff <= 3 -> 20.0
+                diff <= 8 -> 12.0
+                diff <= 15 -> 4.0
+                else -> -8.0
+            }
+        }
+        if (features.versionTag != null && candTitle.contains(features.versionTag, ignoreCase = true)) {
+            baseScore += 8.0
+        }
+
+        val results = mutableListOf<LyricCandidate>()
+        val synced = obj.optString("syncedLyrics")
+        if (synced.isNotBlank()) {
+            var s = baseScore + 15.0
+            if (features.prefersChinese && containsChinese(synced)) s += 25.0
+            if (features.prefersChinese && !containsChinese(synced)) s -= 20.0
+            results.add(
+                LyricCandidate(
+                    id = obj.optString("id", candTitle),
+                    rawLrc = synced,
+                    isSynced = true,
+                    source = sourceLabel,
+                    score = s
+                )
+            )
+        }
+
+        val plain = obj.optString("plainLyrics")
+        if (plain.isNotBlank()) {
+            var s = baseScore
+            if (features.prefersChinese && containsChinese(plain)) s += 20.0
+            if (features.prefersChinese && !containsChinese(plain)) s -= 20.0
+            results.add(
+                LyricCandidate(
+                    id = "${obj.optString("id", candTitle)}_plain",
+                    rawLrc = plain,
+                    isSynced = false,
+                    source = "$sourceLabel (純文字)",
+                    score = s
+                )
+            )
+        }
+        return results
+    }
+
+    private fun findLocalVttCandidate(track: AudioTrack): LyricCandidate? {
+        if (track.filePath.startsWith("content://")) return null
+        val mp3File = File(track.filePath)
+        val parentDir = mp3File.parentFile ?: return null
+        val baseName = mp3File.nameWithoutExtension
+        val vttFile = parentDir.listFiles { f ->
+            f.isFile && f.name.startsWith(baseName) && f.extension.equals("vtt", ignoreCase = true)
+        }?.firstOrNull() ?: return null
+
+        val converted = convertVttToLrc(vttFile.readText())
+        if (converted.isBlank()) return null
+        return LyricCandidate(
+            id = "vtt_${baseName.hashCode()}",
+            rawLrc = converted,
+            isSynced = true,
+            source = "YouTube 字幕",
+            score = 45.0
+        )
+    }
+
+    private fun passesInternalSanity(raw: String, isSynced: Boolean): Boolean {
+        if (raw.isBlank()) return false
+        if (!isSynced) return raw.lines().count { it.isNotBlank() } >= 3
+
+        val parsed = parseLrcRaw(raw, offsetMs = 0L)
+        if (parsed.size < 3) return false
+        val firstTime = parsed.first().timeMs
+        val lastTime = parsed.last().timeMs
+        // Reject fake synced lyrics where all lines are [00:00.00] or span < 10s
+        if (lastTime <= 0L || (lastTime - firstTime) < 10_000L) return false
+        return true
+    }
+
+    private fun buildResultFromRaw(
+        raw: String,
+        source: String,
+        candidates: List<LyricCandidate>,
+        activeIdx: Int
+    ): LyricsResult? {
+        val offsetMs = extractOffsetMs(raw)
+        val parsed = parseLrcRaw(raw, offsetMs = offsetMs)
+        if (parsed.isNotEmpty()) {
+            return LyricsResult(
+                lines = parsed,
+                isSynced = true,
+                source = source,
+                offsetMs = offsetMs,
+                rawLrc = raw,
+                candidates = candidates,
+                activeCandidateIndex = activeIdx
+            )
+        }
+        val plain = raw.lines()
+            .filter { it.isNotBlank() && !it.trim().startsWith("[offset:", ignoreCase = true) }
+            .map { LyricLine(0L, it.trim()) }
+        if (plain.isNotEmpty()) {
+            return LyricsResult(
+                lines = plain,
+                isSynced = false,
+                source = source,
+                offsetMs = offsetMs,
+                rawLrc = raw,
+                candidates = candidates,
+                activeCandidateIndex = activeIdx
+            )
         }
         return null
-    }
-
-    private fun containsChinese(text: String): Boolean =
-        text.any { it in '\u4E00'..'\u9FFF' }
-
-    private fun extractCoreTitle(raw: String, prefersChinese: Boolean): String {
-        val bracketed = Regex("""《([^》]+)》""").find(raw)?.groupValues?.getOrNull(1)
-        val base = (bracketed ?: raw)
-            .replace(Regex("""【[^】]*】|\[[^\]]*\]|\([^)]*\)"""), " ")
-            .replace(Regex("""\b(Official|Music|Video|MV|Lyrics|Audio|HD|4K)\b""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""[-–—|｜].*$"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-
-        if (prefersChinese) {
-            val cjkOnly = base.replace(Regex("""[A-Za-z0-9']+"""), " ")
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-            if (cjkOnly.length >= 2) return cjkOnly
-        }
-        return base.ifBlank { cleanQueryText(raw) }
-    }
-
-    private fun extractCoreArtist(raw: String, prefersChinese: Boolean): String {
-        val cleaned = cleanQueryText(raw)
-        if (prefersChinese) {
-            val cjkOnly = cleaned.replace(Regex("""[A-Za-z0-9']+"""), " ")
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-            if (cjkOnly.length >= 2) return cjkOnly
-        }
-        return cleaned
     }
 
     private fun httpGet(urlString: String): String? {
         return try {
             val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 8000
-                setRequestProperty("User-Agent", "MujiMp3Player/1.0")
+                connectTimeout = 7000
+                readTimeout = 7000
+                setRequestProperty("User-Agent", "HiroiMp3Player/1.1")
             }
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -199,39 +383,139 @@ class LyricsRepository(context: Context) {
         }
     }
 
-    private fun cleanQueryText(raw: String): String {
-        return raw
-            .replace(Regex("""【[^】]*】|\[[^\]]*\]|\([^)]*Official[^)]*\)|\([^)]*MV[^)]*\)""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""《|》|「|」"""), " ")
+    private fun containsChinese(text: String): Boolean =
+        text.any { it in '\u4E00'..'\u9FFF' }
+
+    private fun extractCoreTitle(raw: String, prefersChinese: Boolean, versionTag: String?): String {
+        val bracketed = Regex("""《([^》]+)》""").find(raw)?.groupValues?.getOrNull(1)
+        val base = (bracketed ?: raw)
+            .replace(Regex("""【[^】]*】|\[[^\]]*\]|\([^)]*\)"""), " ")
+            .replace(Regex("""\b(Official|Music|Video|MV|Lyrics|Audio|HD|4K)\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""[-–—|｜].*$"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
+
+        val core = if (prefersChinese) {
+            val cjkOnly = base.replace(Regex("""[A-Za-z0-9']+"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cjkOnly.length >= 2) cjkOnly else base
+        } else base
+
+        val resolved = core.ifBlank { raw.trim() }
+        return if (versionTag != null && !resolved.contains(versionTag, ignoreCase = true)) {
+            "$resolved $versionTag"
+        } else resolved
+    }
+
+    private fun extractCoreArtist(raw: String, prefersChinese: Boolean): String {
+        val cleaned = raw
+            .replace(Regex("""【[^】]*】|\[[^\]]*\]|\([^)]*\)"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (prefersChinese) {
+            val cjkOnly = cleaned.replace(Regex("""[A-Za-z0-9']+"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cjkOnly.length >= 2) return cjkOnly
+        }
+        return cleaned
+    }
+
+    private fun similarity(a: String, b: String): Double {
+        val s1 = a.lowercase().trim()
+        val s2 = b.lowercase().trim()
+        if (s1.isEmpty() || s2.isEmpty()) return 0.0
+        if (s1 == s2) return 1.0
+        val maxLen = max(s1.length, s2.length)
+        val dist = levenshtein(s1, s2)
+        return (1.0 - dist.toDouble() / maxLen.toDouble()).coerceIn(0.0, 1.0)
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = dp[0]
+            dp[0] = i
+            for (j in 1..b.length) {
+                val temp = dp[j]
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[j] = min(min(dp[j] + 1, dp[j - 1] + 1), prev + cost)
+                prev = temp
+            }
+        }
+        return dp[b.length]
     }
 
     private fun encode(s: String): String = URLEncoder.encode(s, "UTF-8")
 
     companion object {
-        private val LRC_LINE_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)""")
+        private val VERSION_REGEX = Regex("""\b(Live|Remix|Acoustic|Cover|Ver\.?|Version|現場版)\b""", RegexOption.IGNORE_CASE)
+        private val TIME_TAG_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+        private val OFFSET_REGEX = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
         private val VTT_TIME_REGEX = Regex("""(?:(\d{2}):)?(\d{2}):(\d{2})\.(\d{3})\s*-->""")
 
-        fun parseLrc(lrcText: String): List<LyricLine> {
+        fun isLikelySynced(raw: String): Boolean = TIME_TAG_REGEX.containsMatchIn(raw)
+
+        fun extractOffsetMs(raw: String): Long {
+            return OFFSET_REGEX.find(raw)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+        }
+
+        fun applyOffsetTag(raw: String, offsetMs: Long): String {
+            val cleaned = raw.lines().filterNot { OFFSET_REGEX.matches(it.trim()) }.joinToString("\n")
+            return if (offsetMs == 0L) cleaned else "[offset:$offsetMs]\n$cleaned"
+        }
+
+        /**
+         * Stage 4: Millisecond-level parser supporting multi-timestamp lines like [00:15.20][01:20.40]Text
+         * and [offset:...] adjustment.
+         */
+        fun parseLrcRaw(lrcText: String, offsetMs: Long = 0L): List<LyricLine> {
             val result = mutableListOf<LyricLine>()
-            lrcText.lines().forEach { line ->
-                val match = LRC_LINE_REGEX.find(line.trim()) ?: return@forEach
-                val min = match.groupValues[1].toLongOrNull() ?: return@forEach
-                val sec = match.groupValues[2].toLongOrNull() ?: return@forEach
-                val fracRaw = match.groupValues[3]
-                val ms = when (fracRaw.length) {
-                    0 -> 0L
-                    1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
-                    2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
-                    else -> fracRaw.take(3).toLongOrNull() ?: 0L
-                }
-                val text = match.groupValues[4].trim()
-                if (text.isNotEmpty()) {
-                    result.add(LyricLine(timeMs = (min * 60 + sec) * 1000L + ms, text = text))
+            lrcText.lines().forEach { rawLine ->
+                val line = rawLine.trim()
+                if (line.isEmpty() || OFFSET_REGEX.matches(line)) return@forEach
+                val matches = TIME_TAG_REGEX.findAll(line).toList()
+                if (matches.isEmpty()) return@forEach
+
+                val text = line.replace(TIME_TAG_REGEX, "").trim()
+                if (text.isEmpty()) return@forEach
+
+                matches.forEach { match ->
+                    val min = match.groupValues[1].toLongOrNull() ?: return@forEach
+                    val sec = match.groupValues[2].toLongOrNull() ?: return@forEach
+                    val fracRaw = match.groupValues[3]
+                    val ms = when (fracRaw.length) {
+                        0 -> 0L
+                        1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+                        2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+                        else -> fracRaw.take(3).toLongOrNull() ?: 0L
+                    }
+                    val adjusted = ((min * 60 + sec) * 1000L + ms + offsetMs).coerceAtLeast(0L)
+                    result.add(LyricLine(timeMs = adjusted, text = text))
                 }
             }
             return result.sortedBy { it.timeMs }
+        }
+
+        /**
+         * Stage 4: O(log N) binary search to locate active lyric line index for current playback ms.
+         */
+        fun findActiveLineIndex(lines: List<LyricLine>, positionMs: Long): Int {
+            if (lines.isEmpty() || positionMs < lines.first().timeMs) return -1
+            var low = 0
+            var high = lines.lastIndex
+            var ans = -1
+            while (low <= high) {
+                val mid = (low + high) ushr 1
+                if (lines[mid].timeMs <= positionMs) {
+                    ans = mid
+                    low = mid + 1
+                } else {
+                    high = mid - 1
+                }
+            }
+            return ans
         }
 
         fun convertVttToLrc(vttText: String): String {

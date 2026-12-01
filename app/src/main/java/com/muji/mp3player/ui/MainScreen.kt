@@ -114,6 +114,7 @@ import coil.compose.AsyncImage
 import com.muji.mp3player.audio.AmbientType
 import com.muji.mp3player.data.StorageConfig
 import com.muji.mp3player.data.StorageMode
+import com.muji.mp3player.lyrics.LyricsRepository
 import com.muji.mp3player.lyrics.LyricsResult
 import com.muji.mp3player.model.AudioTrack
 import com.muji.mp3player.model.Playlist
@@ -239,6 +240,8 @@ fun MainScreen(viewModel: MainViewModel) {
                     onSetSleepMinutes = viewModel::setSleepTimerMinutes,
                     onSetSleepAfterTrack = viewModel::setSleepAfterCurrentTrack,
                     onRefreshLyrics = { viewModel.loadLyricsForTrack(current, forceRefresh = true) },
+                    onSwitchLyricsCandidate = viewModel::switchNextLyricsCandidate,
+                    onAdjustLyricsOffset = viewModel::adjustLyricsOffset,
                     onClose = { showFullPlayer = false }
                 )
             }
@@ -1293,6 +1296,8 @@ private fun FullPlayerSheet(
     onSetSleepMinutes: (Int?) -> Unit,
     onSetSleepAfterTrack: () -> Unit,
     onRefreshLyrics: () -> Unit,
+    onSwitchLyricsCandidate: () -> Unit,
+    onAdjustLyricsOffset: (Long) -> Unit,
     onClose: () -> Unit
 ) {
     var showSleepDialog by remember { mutableStateOf(false) }
@@ -1377,7 +1382,9 @@ private fun FullPlayerSheet(
                     isLoading = isLoadingLyrics,
                     positionMs = positionMs,
                     onSeek = onSeek,
-                    onRefresh = onRefreshLyrics
+                    onRefresh = onRefreshLyrics,
+                    onSwitchCandidate = onSwitchLyricsCandidate,
+                    onAdjustOffset = onAdjustLyricsOffset
                 )
             } else {
                 TrackCoverThumb(
@@ -1747,61 +1754,135 @@ private fun SyncedLyricsPanel(
     isLoading: Boolean,
     positionMs: Long,
     onSeek: (Long) -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onSwitchCandidate: () -> Unit,
+    onAdjustOffset: (Long) -> Unit
 ) {
     val listState = rememberLazyListState()
     val lines = lyricsResult?.lines.orEmpty()
     val activeIndex = if (lyricsResult?.isSynced == true && lines.isNotEmpty()) {
-        lines.indexOfLast { it.timeMs <= positionMs }
+        LyricsRepository.findActiveLineIndex(lines, positionMs)
     } else -1
 
+    var pauseAutoScrollUntilMs by remember { mutableStateOf(0L) }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            pauseAutoScrollUntilMs = System.currentTimeMillis() + 4000L
+        }
+    }
+
     LaunchedEffect(activeIndex) {
-        if (activeIndex >= 0) {
+        if (activeIndex >= 0 && System.currentTimeMillis() >= pauseAutoScrollUntilMs) {
             listState.animateScrollToItem(max(0, activeIndex - 2))
         }
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MujiColors.CardBg, RoundedCornerShape(4.dp))
             .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp))
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        when {
-            isLoading -> {
-                Text("正在搜尋同步歌詞…", color = MujiColors.InkMuted, fontSize = 13.sp)
-            }
-            lines.isEmpty() -> {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("找不到對應歌詞", color = MujiColors.InkSecondary, fontSize = 13.sp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    TextButton(onClick = onRefresh) {
-                        Text("重新搜尋歌詞", color = MujiColors.MujiRed, fontSize = 12.sp)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                isLoading -> {
+                    Text("正在搜尋並評分最佳歌詞…", color = MujiColors.InkMuted, fontSize = 13.sp)
+                }
+                lines.isEmpty() -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("找不到對應歌詞", color = MujiColors.InkSecondary, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        TextButton(onClick = onRefresh) {
+                            Text("重新搜尋歌詞", color = MujiColors.MujiRed, fontSize = 12.sp)
+                        }
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        itemsIndexed(lines) { index, line ->
+                            val isActive = index == activeIndex
+                            Text(
+                                text = line.text,
+                                color = if (isActive) MujiColors.MujiRed else MujiColors.InkSecondary,
+                                fontSize = if (isActive) 15.sp else 13.sp,
+                                fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = lyricsResult?.isSynced == true) {
+                                        pauseAutoScrollUntilMs = 0L
+                                        onSeek(line.timeMs)
+                                    }
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }
-            else -> {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    itemsIndexed(lines) { index, line ->
-                        val isActive = index == activeIndex
+        }
+
+        if (lyricsResult != null && !isLoading) {
+            HorizontalDivider(color = MujiColors.Hairline, thickness = 1.dp)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val totalCand = lyricsResult.candidates.size
+                val candLabel = if (totalCand > 1) {
+                    "換一版 (${lyricsResult.activeCandidateIndex + 1}/$totalCand)"
+                } else {
+                    "重新搜尋"
+                }
+                Text(
+                    text = candLabel,
+                    color = MujiColors.InkSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                        .clickable { onSwitchCandidate() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+
+                if (lyricsResult.isSynced) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = line.text,
-                            color = if (isActive) MujiColors.MujiRed else MujiColors.InkSecondary,
-                            fontSize = if (isActive) 15.sp else 13.sp,
-                            fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
-                            textAlign = TextAlign.Center,
+                            text = "-0.5s",
+                            color = MujiColors.InkSecondary,
+                            fontSize = 11.sp,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = lyricsResult?.isSynced == true) {
-                                    onSeek(line.timeMs)
-                                }
-                                .padding(vertical = 2.dp)
+                                .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                                .clickable { onAdjustOffset(-500L) }
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                        val offSec = lyricsResult.offsetMs / 1000.0
+                        Text(
+                            text = "%+.1fs".format(offSec),
+                            color = if (lyricsResult.offsetMs == 0L) MujiColors.InkMuted else MujiColors.MujiRed,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = "+0.5s",
+                            color = MujiColors.InkSecondary,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                                .clickable { onAdjustOffset(500L) }
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
                         )
                     }
                 }
