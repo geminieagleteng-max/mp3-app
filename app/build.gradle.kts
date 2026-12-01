@@ -12,8 +12,9 @@ android {
         applicationId = "com.muji.mp3player"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 10
+        versionCode = ciRunNumber + 10
+        versionName = "1.1.$ciRunNumber"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -34,8 +35,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

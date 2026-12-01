@@ -43,7 +43,7 @@ jobs:
             echo "SIGNING_MODE=預設簽章 (尚未設定 KEYSTORE_BASE64 Secret)" >> "$GITHUB_ENV"
           fi
 
-      - name: Build R8-Obfuscated Release APK
+      - name: Build Release APK
         id: build_apk
         continue-on-error: true
         env:
@@ -86,7 +86,7 @@ jobs:
           make_latest: true
           body: |
             ### 拾音 HIROI — Android 正式版安裝檔
-            - **保護機制**：已啟用 R8 程式碼壓縮與混淆保護
+            - **版本編號**：`1.1.${{ github.run_number }}`（自動遞增，支援直接覆蓋升級）
             - **簽章狀態**：${{ env.SIGNING_MODE }}
             - **SHA-256 防偽雜湊值**：`${{ env.APK_SHA256 }}`
 
