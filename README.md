@@ -4,6 +4,7 @@
 
 - **官方介紹與下載網站**：https://geminieagleteng-max.github.io/mp3-app/
 - **最新正式版 APK 下載**：https://github.com/geminieagleteng-max/mp3-app/releases/latest/download/hiroi-mp3.apk
+- **版本更新日誌**：[CHANGELOG.md](CHANGELOG.md)
 
 ---
 
