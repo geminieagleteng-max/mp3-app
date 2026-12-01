@@ -371,6 +371,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val allSavedIds = mutableListOf<String>()
 
                 var successCount = 0
+                val failedTitles = mutableListOf<String>()
                 val total = playlistInfo.entries.size
 
                 playlistInfo.entries.forEachIndexed { idx, entry ->
@@ -393,8 +394,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         allSavedIds.addAll(repository.commitStagedDownloads(stagingDir))
                         successCount++
+                    }.onFailure {
+                        failedTitles.add(entry.title)
                     }
-                    if (idx < total - 1) delay(500)
+                    if (idx < total - 1) delay(600)
                 }
 
                 allSavedIds.forEach { newId ->
@@ -402,12 +405,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 refreshLibrary()
 
+                val failNote = if (failedTitles.isNotEmpty()) {
+                    "\n未成功（可能受限或無音訊）：${failedTitles.joinToString("、")}"
+                } else ""
+
                 _uiState.update {
                     it.copy(
                         isDownloading = false,
                         downloadProgress = 100f,
                         downloadStatusText = "播放清單下載完成（成功 $successCount / $total 首）",
-                        infoMessage = "已自動建立歌單「${playlistInfo.title}」並加入音樂庫"
+                        infoMessage = "已自動建立歌單「${playlistInfo.title}」並加入音樂庫$failNote"
                     )
                 }
             } catch (e: Exception) {

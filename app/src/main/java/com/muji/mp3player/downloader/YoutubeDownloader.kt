@@ -82,9 +82,14 @@ class YoutubeDownloader {
     ): Unit = withContext(Dispatchers.IO) {
         try {
             executeDownload(url, qualityKbps, outputDir, "android,android_vr", onProgress)
-        } catch (primaryErr: Exception) {
-            onProgress(0f, "嘗試備援連線方式…")
-            executeDownload(url, qualityKbps, outputDir, "android_vr,web,tv", onProgress)
+        } catch (_: Exception) {
+            try {
+                onProgress(0f, "嘗試備援連線方式…")
+                executeDownload(url, qualityKbps, outputDir, "android_vr,web,tv", onProgress)
+            } catch (_: Exception) {
+                onProgress(0f, "嘗試相容模式下載…")
+                executeDownload(url, qualityKbps, outputDir, "mweb,ios,web", onProgress)
+            }
         }
     }
 

@@ -200,7 +200,10 @@ class LyricsRepository(private val context: Context) {
             val searchTitleOnlyJob = async {
                 searchLrcLib(features.title, features)
             }
-            exactJob.await() + searchWithArtistJob.await() + searchTitleOnlyJob.await()
+            val neteaseJob = async {
+                searchNetEase(features)
+            }
+            exactJob.await() + searchWithArtistJob.await() + searchTitleOnlyJob.await() + neteaseJob.await()
         }
 
     private fun fetchExactFromLrcLib(features: TrackFeatures): List<LyricCandidate> {
@@ -228,17 +231,68 @@ class LyricsRepository(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    private fun searchNetEase(features: TrackFeatures): List<LyricCandidate> {
+        val q = features.title.trim()
+        if (q.isBlank()) return emptyList()
+        val searchUrl = "https://music.163.com/api/search/get/web?s=${encode(q)}&type=1&limit=4"
+        val body = httpGet(searchUrl, referer = "https://music.163.com/") ?: return emptyList()
+        return runCatching {
+            val songs = JSONObject(body).optJSONObject("result")?.optJSONArray("songs") ?: return emptyList()
+            val out = mutableListOf<LyricCandidate>()
+            for (i in 0 until min(songs.length(), 4)) {
+                val song = songs.getJSONObject(i)
+                val id = song.optLong("id", 0L)
+                if (id <= 0L) continue
+                val candTitle = song.optString("name")
+                val candDurSec = song.optLong("duration", 0L) / 1000L
+                val artistsArr = song.optJSONArray("artists")
+                val candArtist = if (artistsArr != null && artistsArr.length() > 0) {
+                    artistsArr.getJSONObject(0).optString("name")
+                } else ""
+
+                val lyricUrl = "https://music.163.com/api/song/lyric?id=$id&lv=1"
+                val lrcBody = httpGet(lyricUrl, referer = "https://music.163.com/") ?: continue
+                val lrcText = JSONObject(lrcBody).optJSONObject("lrc")?.optString("lyric").orEmpty()
+                if (lrcText.isBlank()) continue
+
+                var score = similarity(features.title, candTitle) * 45.0
+                if (features.artist.isNotBlank() && candArtist.isNotBlank()) {
+                    score += similarity(features.artist, candArtist) * 20.0
+                }
+                if (features.durationSec > 0 && candDurSec > 0) {
+                    val diff = abs(features.durationSec - candDurSec)
+                    score += when {
+                        diff <= 5 -> 20.0
+                        diff <= 15 -> 10.0
+                        diff <= 40 -> 0.0
+                        else -> -12.0
+                    }
+                }
+                val synced = isLikelySynced(lrcText)
+                if (synced) score += 12.0
+                if (features.prefersChinese && containsChinese(lrcText)) score += 22.0
+                if (features.prefersChinese && !containsChinese(lrcText)) score -= 18.0
+
+                out.add(
+                    LyricCandidate(
+                        id = "ne_$id",
+                        rawLrc = lrcText,
+                        isSynced = synced,
+                        source = if (synced) "網易雲歌詞" else "網易雲 (純文字)",
+                        score = score
+                    )
+                )
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
     private fun scoreLrcLibObject(
         obj: JSONObject,
         features: TrackFeatures,
         sourceLabel: String
     ): List<LyricCandidate> {
         val candDuration = obj.optDouble("duration", -1.0).toLong()
-        if (features.durationSec > 0 && candDuration > 0) {
-            val diff = abs(features.durationSec - candDuration)
-            if (diff > 25) return emptyList() // Eliminate mismatched versions
-        }
-
         val candTitle = obj.optString("trackName")
         val candArtist = obj.optString("artistName")
         val candAlbum = obj.optString("albumName")
@@ -254,10 +308,10 @@ class LyricsRepository(private val context: Context) {
         if (features.durationSec > 0 && candDuration > 0) {
             val diff = abs(features.durationSec - candDuration)
             baseScore += when {
-                diff <= 3 -> 20.0
-                diff <= 8 -> 12.0
-                diff <= 15 -> 4.0
-                else -> -8.0
+                diff <= 5 -> 22.0
+                diff <= 15 -> 12.0
+                diff <= 35 -> 2.0
+                else -> -12.0
             }
         }
         if (features.versionTag != null && candTitle.contains(features.versionTag, ignoreCase = true)) {
@@ -368,12 +422,13 @@ class LyricsRepository(private val context: Context) {
         return null
     }
 
-    private fun httpGet(urlString: String): String? {
+    private fun httpGet(urlString: String, referer: String? = null): String? {
         return try {
             val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 7000
                 readTimeout = 7000
-                setRequestProperty("User-Agent", "HiroiMp3Player/1.1")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) HiroiMp3Player/1.1")
+                if (referer != null) setRequestProperty("Referer", referer)
             }
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -387,9 +442,15 @@ class LyricsRepository(private val context: Context) {
         text.any { it in '\u4E00'..'\u9FFF' }
 
     private fun extractCoreTitle(raw: String, prefersChinese: Boolean, versionTag: String?): String {
-        val bracketed = Regex("""《([^》]+)》""").find(raw)?.groupValues?.getOrNull(1)
+        val allBracketed = Regex("""《([^》]+)》""").findAll(raw)
+            .map { it.groupValues[1].replace("#", "").trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+        // In titles like "《#时光代理人》第二季插曲《出借》", the LAST 《...》 is the song title
+        val bracketed = allBracketed.lastOrNull()
         val base = (bracketed ?: raw)
             .replace(Regex("""【[^】]*】|\[[^\]]*\]|\([^)]*\)"""), " ")
+            .replace(Regex("""#\S+"""), " ")
             .replace(Regex("""\b(Official|Music|Video|MV|Lyrics|Audio|HD|4K)\b""", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""[-–—|｜].*$"""), " ")
             .replace(Regex("""\s+"""), " ")
