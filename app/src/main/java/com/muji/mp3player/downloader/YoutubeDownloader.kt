@@ -21,9 +21,9 @@ data class PlaylistPreview(
 
 class YoutubeDownloader {
 
-    private fun applyYoutubeClientArgs(request: YoutubeDLRequest) {
+    private fun applyYoutubeClientArgs(request: YoutubeDLRequest, clients: String = "android,android_vr") {
         request.addOption("--force-ipv4")
-        request.addOption("--extractor-args", "youtube:player_client=android,android_vr")
+        request.addOption("--extractor-args", "youtube:player_client=$clients")
     }
 
     suspend fun fetchVideoInfo(url: String): VideoPreview = withContext(Dispatchers.IO) {
@@ -80,66 +80,31 @@ class YoutubeDownloader {
         outputDir: File,
         onProgress: (Float, String) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
-        val attempts = listOf(
-            DownloadStrategy(clientArgs = "youtube:player_client=android,android_vr", withSubs = true, withThumb = true),
-            DownloadStrategy(clientArgs = "youtube:player_client=android_sdkless,tv,mweb", withSubs = false, withThumb = true),
-            DownloadStrategy(clientArgs = null, withSubs = false, withThumb = false)
-        )
-
-        var lastError: Exception? = null
-        for ((idx, strategy) in attempts.withIndex()) {
-            if (idx > 0) {
-                outputDir.listFiles()?.forEach { it.delete() }
-                onProgress(5f, "切換備援通道重試 (${idx + 1}/${attempts.size})…")
-            }
-            try {
-                executeDownload(url, qualityKbps, outputDir, strategy, onProgress)
-                val hasMp3 = outputDir.listFiles()?.any {
-                    it.isFile && it.extension.equals("mp3", ignoreCase = true)
-                } == true
-                if (hasMp3) return@withContext
-            } catch (e: Exception) {
-                lastError = e
-            }
+        try {
+            executeDownload(url, qualityKbps, outputDir, "android,android_vr", onProgress)
+        } catch (primaryErr: Exception) {
+            onProgress(0f, "嘗試備援連線方式…")
+            executeDownload(url, qualityKbps, outputDir, "android_vr,web,tv", onProgress)
         }
-        throw lastError ?: IllegalStateException("所有下載通道皆失敗")
     }
-
-    private data class DownloadStrategy(
-        val clientArgs: String?,
-        val withSubs: Boolean,
-        val withThumb: Boolean
-    )
 
     private fun executeDownload(
         url: String,
         qualityKbps: String,
         outputDir: File,
-        strategy: DownloadStrategy,
+        clients: String,
         onProgress: (Float, String) -> Unit
     ) {
         val request = YoutubeDLRequest(url.trim()).apply {
             requestNoPlaylist(this)
-            addOption("--force-ipv4")
-            addOption("--no-abort-on-error")
-            if (strategy.clientArgs != null) {
-                addOption("--extractor-args", strategy.clientArgs)
-            }
+            applyYoutubeClientArgs(this, clients)
             addOption("-f", "bestaudio/best")
             addOption("-x")
             addOption("--audio-format", "mp3")
             addOption("--audio-quality", "${qualityKbps}K")
             addOption("--embed-metadata")
-            if (strategy.withThumb) {
-                addOption("--embed-thumbnail")
-                addOption("--convert-thumbnails", "jpg")
-            }
-            if (strategy.withSubs) {
-                addOption("--write-subs")
-                addOption("--write-auto-subs")
-                addOption("--sub-langs", "zh-Hant,zh-TW,zh-Hans,en,ja")
-                addOption("--sub-format", "vtt")
-            }
+            addOption("--embed-thumbnail")
+            addOption("--convert-thumbnails", "jpg")
             addOption("-o", "${outputDir.absolutePath}/%(title).100s.%(ext)s")
         }
 

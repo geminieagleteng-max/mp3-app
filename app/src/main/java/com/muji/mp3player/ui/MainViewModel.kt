@@ -371,17 +371,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val allSavedIds = mutableListOf<String>()
 
                 var successCount = 0
-                val failedTitles = mutableListOf<String>()
                 val total = playlistInfo.entries.size
 
                 playlistInfo.entries.forEachIndexed { idx, entry ->
-                    if (idx > 0) delay(350)
                     _uiState.update {
                         it.copy(
                             downloadStatusText = "正在下載第 ${idx + 1} / $total 首：${entry.title}"
                         )
                     }
-                    val result = runCatching {
+                    runCatching {
                         val stagingDir = repository.getStagingDirectory()
                         downloader.downloadMp3(
                             url = entry.url,
@@ -396,9 +394,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         allSavedIds.addAll(repository.commitStagedDownloads(stagingDir))
                         successCount++
                     }
-                    if (result.isFailure) {
-                        failedTitles.add(entry.title)
-                    }
+                    if (idx < total - 1) delay(500)
                 }
 
                 allSavedIds.forEach { newId ->
@@ -406,20 +402,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 refreshLibrary()
 
-                val summaryMsg = if (failedTitles.isEmpty()) {
-                    "已自動建立歌單「${playlistInfo.title}」並加入音樂庫"
-                } else {
-                    val previewFailed = failedTitles.take(3).joinToString("、")
-                    val suffix = if (failedTitles.size > 3) " 等 ${failedTitles.size} 首" else ""
-                    "已建立歌單「${playlistInfo.title}」；以下曲目受限無法下載：$previewFailed$suffix"
-                }
-
                 _uiState.update {
                     it.copy(
                         isDownloading = false,
                         downloadProgress = 100f,
                         downloadStatusText = "播放清單下載完成（成功 $successCount / $total 首）",
-                        infoMessage = summaryMsg
+                        infoMessage = "已自動建立歌單「${playlistInfo.title}」並加入音樂庫"
                     )
                 }
             } catch (e: Exception) {
