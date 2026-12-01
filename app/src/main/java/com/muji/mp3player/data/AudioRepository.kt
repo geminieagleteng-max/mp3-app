@@ -240,6 +240,7 @@ class AudioRepository(private val context: Context) {
     }
 
     suspend fun loadLibrary(): Pair<List<AudioTrack>, List<Playlist>> = withContext(Dispatchers.IO) {
+        migrateLegacyMujiAudioIfNeeded()
         val (overrides, playlists) = readMetaFile()
         val config = getStorageConfig()
         val tracks = when (config.mode) {
@@ -248,6 +249,49 @@ class AudioRepository(private val context: Context) {
             StorageMode.CUSTOM_TREE -> loadFromCustomTree(config, overrides)
         }
         tracks to playlists
+    }
+
+    private fun migrateLegacyMujiAudioIfNeeded() {
+        val baseExternal = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+        val candidateLegacyDirs = listOfNotNull(
+            baseExternal?.let { File(it, "MujiAudio") },
+            File(context.filesDir, "MujiAudio")
+        )
+        val targetDir = getAppPrivateMusicDirectory()
+        val pathRemap = mutableMapOf<String, String>()
+
+        candidateLegacyDirs.forEach { legacyDir ->
+            if (!legacyDir.exists() || !legacyDir.isDirectory) return@forEach
+            val files = legacyDir.listFiles { f -> f.isFile } ?: return@forEach
+            files.forEach { file ->
+                val dest = uniqueFile(targetDir, file.name)
+                val moved = runCatching {
+                    if (!file.renameTo(dest)) {
+                        file.copyTo(dest, overwrite = true)
+                        file.delete()
+                    }
+                    true
+                }.getOrDefault(false)
+                if (moved) {
+                    pathRemap[file.absolutePath] = dest.absolutePath
+                }
+            }
+            if (legacyDir.listFiles()?.isEmpty() == true) {
+                runCatching { legacyDir.delete() }
+            }
+        }
+
+        if (pathRemap.isNotEmpty()) {
+            val (overrides, playlists) = readMetaFile()
+            val updatedOverrides = mutableMapOf<String, TrackOverride>()
+            overrides.forEach { (oldId, ov) ->
+                updatedOverrides[pathRemap[oldId] ?: oldId] = ov
+            }
+            val updatedPlaylists = playlists.map { pl ->
+                pl.copy(trackIds = pl.trackIds.map { oldId -> pathRemap[oldId] ?: oldId })
+            }
+            writeMetaFile(updatedOverrides, updatedPlaylists)
+        }
     }
 
     private fun loadFromDirectory(dir: File, overrides: Map<String, TrackOverride>): List<AudioTrack> {
