@@ -58,6 +58,7 @@ class AudioRepository(private val context: Context) {
         private const val KEY_MODE = "storage_mode"
         private const val KEY_TREE_URI = "custom_tree_uri"
         private const val KEY_AUTO_FOLDER = "auto_create_app_folder"
+        private const val KEY_TRACK_ORDER = "track_order_json"
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -243,12 +244,38 @@ class AudioRepository(private val context: Context) {
         migrateLegacyMujiAudioIfNeeded()
         val (overrides, playlists) = readMetaFile()
         val config = getStorageConfig()
-        val tracks = when (config.mode) {
+        val rawTracks = when (config.mode) {
             StorageMode.APP_PRIVATE -> loadFromDirectory(getAppPrivateMusicDirectory(), overrides)
             StorageMode.PUBLIC_MUSIC -> loadFromPublicMusic(overrides)
             StorageMode.CUSTOM_TREE -> loadFromCustomTree(config, overrides)
         }
-        tracks to playlists
+        val orderMap = readTrackOrder().withIndex().associate { (idx, id) -> id to idx }
+        val sortedTracks = rawTracks.sortedWith(
+            compareBy<AudioTrack> { orderMap[it.id] ?: Int.MAX_VALUE }
+                .thenByDescending { it.addedAt }
+        )
+        sortedTracks to playlists
+    }
+
+    fun saveTrackOrder(orderedIds: List<String>) {
+        val arr = JSONArray(orderedIds)
+        prefs.edit().putString(KEY_TRACK_ORDER, arr.toString()).apply()
+    }
+
+    suspend fun savePlaylistOrder(playlistId: String, orderedIds: List<String>) = withContext(Dispatchers.IO) {
+        val (overrides, playlists) = readMetaFile()
+        val updated = playlists.map { pl ->
+            if (pl.id == playlistId) pl.copy(trackIds = orderedIds) else pl
+        }
+        writeMetaFile(overrides, updated)
+    }
+
+    private fun readTrackOrder(): List<String> {
+        val raw = prefs.getString(KEY_TRACK_ORDER, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { arr.getString(it) }
+        }.getOrDefault(emptyList())
     }
 
     private fun migrateLegacyMujiAudioIfNeeded() {

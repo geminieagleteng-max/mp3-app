@@ -20,16 +20,21 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -44,6 +49,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Forward10
@@ -85,30 +91,41 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.muji.mp3player.audio.AmbientType
@@ -123,6 +140,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -185,6 +203,7 @@ fun MainScreen(viewModel: MainViewModel) {
                     onEditMeta = viewModel::editTrackMeta,
                     onAddToPlaylist = viewModel::addTrackToPlaylist,
                     onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
+                    onMoveTrack = viewModel::moveTrack,
                     onDelete = viewModel::deleteTrack
                 )
             } else {
@@ -536,6 +555,29 @@ private fun DownloadTab(
 ) {
     val clipboard = LocalClipboardManager.current
     var showStorageDialog by remember { mutableStateOf(false) }
+    var detectedClipUrl by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val clip = clipboard.getText()?.text?.trim()
+        if (!clip.isNullOrBlank() &&
+            (clip.contains("youtube.com", true) || clip.contains("youtu.be", true)) &&
+            clip != state.urlInput
+        ) {
+            detectedClipUrl = clip
+        }
+    }
+
+    LaunchedEffect(state.urlInput) {
+        val trimmed = state.urlInput.trim()
+        if ((trimmed.contains("youtube.com/", true) || trimmed.contains("youtu.be/", true)) &&
+            !state.isFetchingInfo &&
+            !state.isDownloading
+        ) {
+            delay(550)
+            onFetchInfo()
+        }
+    }
+
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -549,6 +591,45 @@ private fun DownloadTab(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
+        detectedClipUrl?.let { clipUrl ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+                    .background(MujiColors.MujiRedSoft, RoundedCornerShape(4.dp))
+                    .border(1.dp, MujiColors.MujiRed.copy(alpha = 0.35f), RoundedCornerShape(4.dp))
+                    .clickable {
+                        onUrlChange(clipUrl)
+                        detectedClipUrl = null
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "偵測到剪貼簿中的 YouTube 連結",
+                        color = MujiColors.MujiRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = clipUrl,
+                        color = MujiColors.InkSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "立即讀取",
+                    color = MujiColors.MujiRed,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
         Surface(
             color = MujiColors.CardBg,
             shape = RoundedCornerShape(4.dp),
@@ -585,17 +666,22 @@ private fun DownloadTab(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text(
+                        text = if (state.isFetchingInfo) "正在自動解析資訊…" else "貼上連結後將自動讀取資訊",
+                        color = MujiColors.InkMuted,
+                        fontSize = 11.sp
+                    )
                     Row {
                         TextButton(onClick = {
                             clipboard.getText()?.text?.let {
                                 onUrlChange(it.trim())
-                                onFetchInfo()
+                                detectedClipUrl = null
                             }
                         }) {
                             Text("貼上", color = MujiColors.InkSecondary, fontSize = 12.sp)
@@ -605,19 +691,6 @@ private fun DownloadTab(
                                 Text("清除", color = MujiColors.InkSecondary, fontSize = 12.sp)
                             }
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = onFetchInfo,
-                        enabled = !state.isFetchingInfo && !state.isDownloading,
-                        shape = RoundedCornerShape(2.dp),
-                        border = BorderStroke(1.dp, MujiColors.StrongBorder)
-                    ) {
-                        Text(
-                            text = if (state.isFetchingInfo) "讀取中…" else "讀取資訊",
-                            color = MujiColors.InkPrimary,
-                            fontSize = 12.sp
-                        )
                     }
                 }
 
@@ -683,8 +756,12 @@ private fun DownloadTab(
                     }
                 }
 
-                state.preview?.let { preview ->
-                    Spacer(modifier = Modifier.height(16.dp))
+                if (state.isFetchingInfo) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    PreviewSkeletonCard()
+                } else state.preview?.let { preview ->
+                    Spacer(modifier = Modifier.height(14.dp))
+                    val (prevTag, prevCleanTitle) = remember(preview.title) { splitTitleAndTag(preview.title) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -695,7 +772,7 @@ private fun DownloadTab(
                     ) {
                         AsyncImage(
                             model = preview.thumbnailUrl,
-                            contentDescription = preview.title,
+                            contentDescription = prevCleanTitle,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(width = 92.dp, height = 52.dp)
@@ -704,15 +781,24 @@ private fun DownloadTab(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
+                            if (prevTag != null) {
+                                Text(
+                                    text = prevTag,
+                                    color = MujiColors.MujiRed,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
                             Text(
-                                text = preview.title,
+                                text = prevCleanTitle,
                                 color = MujiColors.InkPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = "${preview.uploader} · ${formatSeconds(preview.durationSeconds)}",
                                 color = MujiColors.InkSecondary,
@@ -734,16 +820,23 @@ private fun DownloadTab(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("128" to "輕巧", "192" to "標準", "320" to "高音質").forEachIndexed { idx, (q, sub) ->
+                    listOf("128" to "輕巧", "192" to "標準", "320" to "高音質").forEach { (q, sub) ->
                         val active = state.selectedQuality == q
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .background(if (active) Color.White else MujiColors.PaperBg)
+                                .border(
+                                    width = if (active) 1.5.dp else 1.dp,
+                                    color = if (active) MujiColors.MujiRed else MujiColors.Hairline,
+                                    shape = RoundedCornerShape(3.dp)
+                                )
+                                .background(
+                                    color = if (active) Color.White else MujiColors.PaperBg,
+                                    shape = RoundedCornerShape(3.dp)
+                                )
                                 .clickable(enabled = !state.isDownloading) { onSelectQuality(q) }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center
@@ -753,7 +846,7 @@ private fun DownloadTab(
                                     text = "$q kbps",
                                     color = if (active) MujiColors.MujiRed else MujiColors.InkPrimary,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                                 )
                                 Text(
                                     text = sub,
@@ -761,14 +854,6 @@ private fun DownloadTab(
                                     fontSize = 10.sp
                                 )
                             }
-                        }
-                        if (idx < 2) {
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(48.dp)
-                                    .background(MujiColors.Hairline)
-                            )
                         }
                     }
                 }
@@ -889,6 +974,7 @@ private fun LibraryTab(
     onEditMeta: (AudioTrack, String, String) -> Unit,
     onAddToPlaylist: (String, String) -> Unit,
     onRemoveFromPlaylist: (String, String) -> Unit,
+    onMoveTrack: (Int, Int) -> Unit,
     onDelete: (AudioTrack) -> Unit
 ) {
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -976,106 +1062,202 @@ private fun LibraryTab(
                 }
             }
         } else {
+            var draggedId by remember { mutableStateOf<String?>(null) }
+            var dragOffsetY by remember { mutableFloatStateOf(0f) }
+            val itemHeightPx = with(LocalDensity.current) { 74.dp.toPx() }
+            val latestDisplayed by rememberUpdatedState(displayed)
+
             LazyColumn(
+                contentPadding = PaddingValues(bottom = 96.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MujiColors.CardBg, RoundedCornerShape(4.dp))
                     .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp))
             ) {
-                items(displayed, key = { it.id }) { track ->
+                itemsIndexed(displayed, key = { _, t -> t.id }) { index, track ->
                     val isCurrent = state.currentTrack?.id == track.id
+                    val isDragging = draggedId == track.id
                     var menuExpanded by remember { mutableStateOf(false) }
+                    val (titleTag, cleanTitle) = remember(track.title) { splitTitleAndTag(track.title) }
 
-                    Row(
+                    Surface(
+                        color = when {
+                            isDragging -> MujiColors.CardBg
+                            isCurrent -> MujiColors.PaperBg
+                            else -> MujiColors.CardBg
+                        },
+                        shadowElevation = if (isDragging) 6.dp else 0.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isCurrent) MujiColors.PaperBg else MujiColors.CardBg)
+                            .zIndex(if (isDragging) 2f else 0f)
+                            .offset { IntOffset(0, if (isDragging) dragOffsetY.roundToInt() else 0) }
                             .clickable { onPlay(track) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TrackCoverThumb(
-                            coverPath = track.coverPath,
-                            isCurrent = isCurrent,
-                            isPlaying = state.isPlaying,
-                            sizeDp = 44
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                color = if (isCurrent) MujiColors.MujiRed else MujiColors.InkPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 4.dp, top = 11.dp, bottom = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(40.dp)
+                                    .background(if (isCurrent) MujiColors.MujiRed else Color.Transparent)
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "${track.artist} · ${formatMillis(track.durationMs)} · ${formatMb(track.sizeBytes)}",
-                                color = MujiColors.InkMuted,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Spacer(modifier = Modifier.width(10.dp))
+                            TrackCoverThumb(
+                                coverPath = track.coverPath,
+                                isCurrent = isCurrent,
+                                isPlaying = state.isPlaying,
+                                sizeDp = 44
                             )
-                        }
-                        IconButton(onClick = { onToggleFavorite(track) }) {
-                            Icon(
-                                imageVector = if (track.isFavorite) {
-                                    Icons.Outlined.Favorite
-                                } else {
-                                    Icons.Outlined.FavoriteBorder
-                                },
-                                contentDescription = "我的最愛",
-                                tint = if (track.isFavorite) MujiColors.MujiRed else MujiColors.InkMuted,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Box {
-                            IconButton(onClick = { menuExpanded = true }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.MoreVert,
-                                    contentDescription = "更多",
-                                    tint = MujiColors.InkMuted,
-                                    modifier = Modifier.size(19.dp)
+                            Spacer(modifier = Modifier.width(11.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (titleTag != null) {
+                                    Text(
+                                        text = titleTag,
+                                        color = MujiColors.MujiRed,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .padding(bottom = 2.dp)
+                                            .background(MujiColors.MujiRedSoft, RoundedCornerShape(2.dp))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = cleanTitle,
+                                        color = if (isCurrent) MujiColors.MujiRed else MujiColors.InkPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isCurrent && state.isPlaying) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        MiniPlayingBars()
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "${track.artist} · ${formatMillis(track.durationMs)}",
+                                    color = MujiColors.InkMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false },
-                                containerColor = MujiColors.CardBg
+                            IconButton(
+                                onClick = { onToggleFavorite(track) },
+                                modifier = Modifier.size(44.dp)
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text("加入歌單", fontSize = 13.sp, color = MujiColors.InkPrimary) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        playlistTargetTrack = track
-                                    }
+                                Icon(
+                                    imageVector = if (track.isFavorite) {
+                                        Icons.Outlined.Favorite
+                                    } else {
+                                        Icons.Outlined.FavoriteBorder
+                                    },
+                                    contentDescription = "我的最愛",
+                                    tint = if (track.isFavorite) MujiColors.MujiRed else MujiColors.InkMuted,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                if (state.activeFilter == LibraryFilter.PLAYLIST &&
-                                    state.activePlaylistId != null
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { menuExpanded = true },
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MoreVert,
+                                        contentDescription = "更多",
+                                        tint = MujiColors.InkMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = menuExpanded,
+                                    onDismissRequest = { menuExpanded = false },
+                                    containerColor = MujiColors.CardBg
                                 ) {
                                     DropdownMenuItem(
-                                        text = { Text("從此歌單移除", fontSize = 13.sp, color = MujiColors.InkPrimary) },
+                                        text = { Text("加入歌單", fontSize = 13.sp, color = MujiColors.InkPrimary) },
                                         onClick = {
                                             menuExpanded = false
-                                            onRemoveFromPlaylist(state.activePlaylistId, track.id)
+                                            playlistTargetTrack = track
+                                        }
+                                    )
+                                    if (state.activeFilter == LibraryFilter.PLAYLIST &&
+                                        state.activePlaylistId != null
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("從此歌單移除", fontSize = 13.sp, color = MujiColors.InkPrimary) },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onRemoveFromPlaylist(state.activePlaylistId, track.id)
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("編輯歌名 / 歌手", fontSize = 13.sp, color = MujiColors.InkPrimary) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            editingTrack = track
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("刪除檔案", fontSize = 13.sp, color = MujiColors.MujiRed) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onDelete(track)
                                         }
                                     )
                                 }
-                                DropdownMenuItem(
-                                    text = { Text("編輯歌名 / 歌手", fontSize = 13.sp, color = MujiColors.InkPrimary) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        editingTrack = track
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("刪除檔案", fontSize = 13.sp, color = MujiColors.MujiRed) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onDelete(track)
-                                    }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .pointerInput(track.id) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                draggedId = track.id
+                                                dragOffsetY = 0f
+                                            },
+                                            onDragEnd = {
+                                                draggedId = null
+                                                dragOffsetY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggedId = null
+                                                dragOffsetY = 0f
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragOffsetY += dragAmount.y
+                                                val curIdx = latestDisplayed.indexOfFirst { it.id == track.id }
+                                                if (curIdx >= 0) {
+                                                    if (dragOffsetY > itemHeightPx * 0.65f && curIdx < latestDisplayed.lastIndex) {
+                                                        onMoveTrack(curIdx, curIdx + 1)
+                                                        dragOffsetY -= itemHeightPx
+                                                    } else if (dragOffsetY < -itemHeightPx * 0.65f && curIdx > 0) {
+                                                        onMoveTrack(curIdx, curIdx - 1)
+                                                        dragOffsetY += itemHeightPx
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DragHandle,
+                                    contentDescription = "拖曳排序",
+                                    tint = if (isDragging) MujiColors.MujiRed else MujiColors.InkMuted,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -1194,6 +1376,37 @@ private fun TrackCoverThumb(
 }
 
 @Composable
+private fun MiniPlayingBars() {
+    val transition = rememberInfiniteTransition(label = "mini_bars")
+    val p1 by transition.animateFloat(
+        initialValue = 0.3f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse), label = "b1"
+    )
+    val p2 by transition.animateFloat(
+        initialValue = 1f, targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(tween(360), RepeatMode.Reverse), label = "b2"
+    )
+    val p3 by transition.animateFloat(
+        initialValue = 0.4f, targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "b3"
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier.height(12.dp)
+    ) {
+        listOf(p1, p2, p3).forEach { h ->
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height((12f * h).dp)
+                    .background(MujiColors.MujiRed, RoundedCornerShape(1.dp))
+            )
+        }
+    }
+}
+
+@Composable
 private fun MiniPlayerBar(
     track: AudioTrack,
     isPlaying: Boolean,
@@ -1203,12 +1416,16 @@ private fun MiniPlayerBar(
     onNext: () -> Unit,
     onClick: () -> Unit
 ) {
+    val (_, cleanTitle) = remember(track.title) { splitTitleAndTag(track.title) }
     Surface(
         color = MujiColors.CardBg,
+        shape = RoundedCornerShape(14.dp),
+        shadowElevation = 6.dp,
         border = BorderStroke(1.dp, MujiColors.Hairline),
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .clickable(onClick = onClick)
     ) {
         Column {
@@ -1238,7 +1455,7 @@ private fun MiniPlayerBar(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = track.title,
+                        text = cleanTitle,
                         color = MujiColors.InkPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -1396,16 +1613,32 @@ private fun FullPlayerSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-        MinimalistWaveBar(isPlaying = isPlaying)
         Spacer(modifier = Modifier.height(12.dp))
+        val (displayTag, cleanTrackTitle) = remember(track.title) { splitTitleAndTag(track.title) }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                if (displayTag != null) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 4.dp)
+                            .background(MujiColors.MujiRedSoft, RoundedCornerShape(3.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = displayTag,
+                            color = MujiColors.MujiRed,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Text(
-                    text = track.title,
+                    text = cleanTrackTitle,
                     color = MujiColors.InkPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Medium,
@@ -1421,7 +1654,10 @@ private fun FullPlayerSheet(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = onToggleFavorite) {
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier.size(48.dp)
+            ) {
                 Icon(
                     imageVector = if (track.isFavorite) {
                         Icons.Outlined.Favorite
@@ -1434,21 +1670,14 @@ private fun FullPlayerSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-        val maxVal = durationMs.coerceAtLeast(1L).toFloat()
-        Slider(
-            value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
-            onValueChange = { onSeek(it.toLong()) },
-            valueRange = 0f..maxVal,
-            colors = SliderDefaults.colors(
-                thumbColor = MujiColors.MujiRed,
-                activeTrackColor = MujiColors.MujiRed,
-                inactiveTrackColor = MujiColors.Hairline
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp)
+        Spacer(modifier = Modifier.height(14.dp))
+        SeekableWaveformBar(
+            isPlaying = isPlaying,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            onSeek = onSeek
         )
+        Spacer(modifier = Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -1513,46 +1742,69 @@ private fun FullPlayerSheet(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        // Row 2: Shuffle, Speed, Repeat
+        // Row 2: Shuffle, Collapsed Speed Pill, Repeat
+        var showSpeedMenu by remember { mutableStateOf(false) }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onToggleShuffle) {
+            IconButton(
+                onClick = onToggleShuffle,
+                modifier = Modifier.size(48.dp)
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.Shuffle,
                     contentDescription = "隨機播放",
                     tint = if (shuffleEnabled) MujiColors.MujiRed else MujiColors.InkMuted
                 )
             }
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp)
-                    .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp)),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                listOf(0.8f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
-                    val active = playbackSpeed == speed
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .background(if (active) MujiColors.CardBg else MujiColors.PaperBg)
-                            .clickable { onSelectSpeed(speed) }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "${speed}x",
-                            color = if (active) MujiColors.MujiRed else MujiColors.InkSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+            Box {
+                Box(
+                    modifier = Modifier
+                        .border(
+                            1.dp,
+                            if (playbackSpeed != 1.0f) MujiColors.MujiRed else MujiColors.Hairline,
+                            RoundedCornerShape(16.dp)
+                        )
+                        .background(MujiColors.CardBg, RoundedCornerShape(16.dp))
+                        .clickable { showSpeedMenu = true }
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "${playbackSpeed}x",
+                        color = if (playbackSpeed != 1.0f) MujiColors.MujiRed else MujiColors.InkSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                DropdownMenu(
+                    expanded = showSpeedMenu,
+                    onDismissRequest = { showSpeedMenu = false },
+                    containerColor = MujiColors.CardBg
+                ) {
+                    listOf(0.8f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "${speed}x" + if (speed == 1.0f) "（原速）" else "",
+                                    color = if (playbackSpeed == speed) MujiColors.MujiRed else MujiColors.InkPrimary,
+                                    fontWeight = if (playbackSpeed == speed) FontWeight.Medium else FontWeight.Normal,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                onSelectSpeed(speed)
+                                showSpeedMenu = false
+                            }
                         )
                     }
                 }
             }
-            IconButton(onClick = onCycleRepeat) {
+            IconButton(
+                onClick = onCycleRepeat,
+                modifier = Modifier.size(48.dp)
+            ) {
                 Icon(
                     imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
                         Icons.Outlined.RepeatOne
@@ -1780,9 +2032,7 @@ private fun SyncedLyricsPanel(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MujiColors.CardBg, RoundedCornerShape(4.dp))
-            .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
     ) {
         Box(
             modifier = Modifier
@@ -1796,7 +2046,7 @@ private fun SyncedLyricsPanel(
                 }
                 lines.isEmpty() -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("找不到對應歌詞", color = MujiColors.InkSecondary, fontSize = 13.sp)
+                        Text("找不到對應歌詞", color = MujiColors.InkSecondary, fontSize = 14.sp)
                         Spacer(modifier = Modifier.height(6.dp))
                         TextButton(onClick = onRefresh) {
                             Text("重新搜尋歌詞", color = MujiColors.MujiRed, fontSize = 12.sp)
@@ -1806,16 +2056,36 @@ private fun SyncedLyricsPanel(
                 else -> {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        contentPadding = PaddingValues(vertical = 48.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        0.16f to Color.Black,
+                                        0.84f to Color.Black,
+                                        1f to Color.Transparent
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            },
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         itemsIndexed(lines) { index, line ->
                             val isActive = index == activeIndex
                             Text(
                                 text = line.text,
-                                color = if (isActive) MujiColors.MujiRed else MujiColors.InkSecondary,
-                                fontSize = if (isActive) 15.sp else 13.sp,
-                                fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                color = if (isActive) {
+                                    MujiColors.MujiRed
+                                } else {
+                                    MujiColors.InkPrimary.copy(alpha = 0.42f)
+                                },
+                                fontSize = if (isActive) 19.sp else 14.sp,
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                lineHeight = if (isActive) 26.sp else 20.sp,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1832,8 +2102,7 @@ private fun SyncedLyricsPanel(
         }
 
         if (lyricsResult != null && !isLoading) {
-            HorizontalDivider(color = MujiColors.Hairline, thickness = 1.dp)
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2000,7 +2269,12 @@ private fun StorageOptionRow(
 }
 
 @Composable
-private fun MinimalistWaveBar(isPlaying: Boolean) {
+private fun SeekableWaveformBar(
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit
+) {
     val infiniteTransition = rememberInfiniteTransition(label = "wave")
     val phase by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -2012,33 +2286,85 @@ private fun MinimalistWaveBar(isPlaying: Boolean) {
         label = "phase"
     )
 
-    val barCount = 28
+    val barCount = 40
+    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val latestDuration by rememberUpdatedState(durationMs)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(22.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+            .height(34.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    if (latestDuration > 0L && size.width > 0) {
+                        val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        onSeek((frac * latestDuration).toLong())
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    if (latestDuration > 0L && size.width > 0) {
+                        val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        onSeek((frac * latestDuration).toLong())
+                    }
+                }
+            },
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         for (i in 0 until barCount) {
-            val factor = if (isPlaying) {
-                val wave = 0.5f + 0.5f * sin(phase + i * 0.45f)
-                val envelope = 0.35f + 0.65f * sin((i.toFloat() / (barCount - 1)) * Math.PI).toFloat()
-                (0.15f + 0.85f * wave * envelope).coerceIn(0.15f, 1f)
+            val barFrac = i.toFloat() / (barCount - 1).toFloat()
+            val played = barFrac <= progress
+            val baseProfile = 0.28f + 0.52f * kotlin.math.abs(sin(i * 0.72f + 0.4f))
+            val ripple = if (isPlaying) {
+                0.82f + 0.28f * sin(phase + i * 0.45f)
             } else {
-                0.15f
+                1f
             }
+            val heightFactor = (baseProfile * ripple).coerceIn(0.18f, 1f)
             Box(
                 modifier = Modifier
-                    .width(2.dp)
-                    .height((20f * factor).dp)
+                    .width(2.5.dp)
+                    .height((30f * heightFactor).dp)
                     .background(
-                        color = if (isPlaying) MujiColors.MujiRed.copy(alpha = 0.72f) else MujiColors.Hairline,
-                        shape = RoundedCornerShape(1.dp)
+                        color = if (played) MujiColors.MujiRed else MujiColors.StrongBorder.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(1.5.dp)
                     )
             )
         }
     }
+}
+
+private fun splitTitleAndTag(raw: String): Pair<String?, String> {
+    val allGuillemets = Regex("""《([^》]+)》""").findAll(raw)
+        .map { it.groupValues[1].replace("#", "").trim() }
+        .filter { it.isNotBlank() }
+        .toList()
+
+    val squareTag = Regex("""【([^】]+)】""").find(raw)?.groupValues?.getOrNull(1)
+        ?.replace("#", "")?.trim()
+
+    if (allGuillemets.size >= 2) {
+        return allGuillemets.first() to allGuillemets.last()
+    }
+    if (allGuillemets.size == 1) {
+        val song = allGuillemets.first()
+        val tag = squareTag ?: raw.substringBefore("《")
+            .replace(Regex("""#\S+"""), "")
+            .trim()
+            .takeIf { it.length in 2..18 }
+        return tag to song
+    }
+    if (squareTag != null) {
+        val cleaned = raw.replace(Regex("""【[^】]+】"""), "")
+            .replace(Regex("""#\S+"""), "")
+            .trim()
+            .ifBlank { raw }
+        return squareTag to cleaned
+    }
+    return null to raw
 }
 
 @Composable
@@ -2118,6 +2444,46 @@ private fun AmbientMixerDialog(
             }
         }
     )
+}
+
+@Composable
+private fun PreviewSkeletonCard() {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+        label = "sk_alpha"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MujiColors.PaperBg, RoundedCornerShape(2.dp))
+            .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 92.dp, height = 52.dp)
+                .background(MujiColors.Hairline.copy(alpha = alpha), RoundedCornerShape(2.dp))
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.85f)
+                    .height(14.dp)
+                    .background(MujiColors.Hairline.copy(alpha = alpha), RoundedCornerShape(2.dp))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.55f)
+                    .height(11.dp)
+                    .background(MujiColors.Hairline.copy(alpha = alpha), RoundedCornerShape(2.dp))
+            )
+        }
+    }
 }
 
 private fun formatSeconds(seconds: Long): String {

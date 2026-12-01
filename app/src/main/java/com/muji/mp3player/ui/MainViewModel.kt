@@ -75,8 +75,9 @@ data class MainUiState(
             LibraryFilter.ALL -> tracks
             LibraryFilter.FAVORITES -> tracks.filter { it.isFavorite }
             LibraryFilter.PLAYLIST -> {
-                val ids = playlists.find { it.id == activePlaylistId }?.trackIds?.toSet() ?: emptySet()
-                tracks.filter { it.id in ids }
+                val ids = playlists.find { it.id == activePlaylistId }?.trackIds ?: emptyList()
+                val byId = tracks.associateBy { it.id }
+                ids.mapNotNull { byId[it] }
             }
         }
 }
@@ -633,6 +634,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.removeTrackFromPlaylist(playlistId, trackId)
             refreshLibrary()
+        }
+    }
+
+    fun moveTrack(fromFilteredIndex: Int, toFilteredIndex: Int) {
+        val state = _uiState.value
+        val currentFiltered = state.filteredTracks.toMutableList()
+        if (fromFilteredIndex !in currentFiltered.indices || toFilteredIndex !in currentFiltered.indices) return
+        if (fromFilteredIndex == toFilteredIndex) return
+
+        val movedItem = currentFiltered.removeAt(fromFilteredIndex)
+        currentFiltered.add(toFilteredIndex, movedItem)
+
+        if (state.activeFilter == LibraryFilter.PLAYLIST && state.activePlaylistId != null) {
+            val newIds = currentFiltered.map { it.id }
+            val updatedPlaylists = state.playlists.map { pl ->
+                if (pl.id == state.activePlaylistId) pl.copy(trackIds = newIds) else pl
+            }
+            _uiState.update { it.copy(playlists = updatedPlaylists) }
+            viewModelScope.launch {
+                repository.savePlaylistOrder(state.activePlaylistId, newIds)
+            }
+        } else {
+            val allMutable = state.tracks.toMutableList()
+            val fromAll = allMutable.indexOfFirst { it.id == movedItem.id }
+            val neighborId = if (toFilteredIndex > 0) {
+                currentFiltered[toFilteredIndex - 1].id
+            } else {
+                currentFiltered.getOrNull(1)?.id
+            }
+            if (fromAll >= 0) {
+                val item = allMutable.removeAt(fromAll)
+                val targetAll = if (toFilteredIndex == 0) {
+                    val firstVisibleIdx = neighborId?.let { nid -> allMutable.indexOfFirst { it.id == nid } } ?: 0
+                    firstVisibleIdx.coerceAtLeast(0)
+                } else {
+                    val afterIdx = neighborId?.let { nid -> allMutable.indexOfFirst { it.id == nid } } ?: allMutable.lastIndex
+                    (afterIdx + 1).coerceIn(0, allMutable.size)
+                }
+                allMutable.add(targetAll, item)
+                _uiState.update { it.copy(tracks = allMutable) }
+                repository.saveTrackOrder(allMutable.map { it.id })
+            }
         }
     }
 
