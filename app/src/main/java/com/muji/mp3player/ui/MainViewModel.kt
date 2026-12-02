@@ -514,6 +514,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun alignLyricsLineToNow(lineTimeMs: Long) {
+        val track = _uiState.value.currentTrack ?: return
+        val current = _uiState.value.lyricsResult ?: return
+        val currentPlayPos = mediaController?.currentPosition ?: _uiState.value.positionMs
+        val delta = currentPlayPos - lineTimeMs
+        val newOffset = current.offsetMs + delta
+        viewModelScope.launch {
+            val updated = lyricsRepository.updateOffset(track, current, newOffset)
+            _uiState.update { it.copy(lyricsResult = updated) }
+        }
+    }
+
+    fun searchLyricsManually(query: String) {
+        val track = _uiState.value.currentTrack ?: return
+        if (query.isBlank()) return
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingLyrics = true, lyricsResult = null) }
+            val result = lyricsRepository.searchByCustomQuery(track, query)
+            _uiState.update { it.copy(isLoadingLyrics = false, lyricsResult = result) }
+        }
+    }
+
     fun togglePlayPause() {
         val player = mediaController ?: return
         if (player.isPlaying) player.pause() else player.play()

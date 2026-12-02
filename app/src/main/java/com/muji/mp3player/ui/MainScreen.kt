@@ -17,9 +17,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -261,6 +263,8 @@ fun MainScreen(viewModel: MainViewModel) {
                     onRefreshLyrics = { viewModel.loadLyricsForTrack(current, forceRefresh = true) },
                     onSwitchLyricsCandidate = viewModel::switchNextLyricsCandidate,
                     onAdjustLyricsOffset = viewModel::adjustLyricsOffset,
+                    onManualSearchLyrics = viewModel::searchLyricsManually,
+                    onAlignLyricsLine = viewModel::alignLyricsLineToNow,
                     onClose = { showFullPlayer = false }
                 )
             }
@@ -1515,6 +1519,8 @@ private fun FullPlayerSheet(
     onRefreshLyrics: () -> Unit,
     onSwitchLyricsCandidate: () -> Unit,
     onAdjustLyricsOffset: (Long) -> Unit,
+    onManualSearchLyrics: (String) -> Unit,
+    onAlignLyricsLine: (Long) -> Unit,
     onClose: () -> Unit
 ) {
     var showSleepDialog by remember { mutableStateOf(false) }
@@ -1594,14 +1600,18 @@ private fun FullPlayerSheet(
             contentAlignment = Alignment.Center
         ) {
             if (showLyricsView) {
+                val (_, defaultQuery) = remember(track.title) { splitTitleAndTag(track.title) }
                 SyncedLyricsPanel(
+                    defaultSearchQuery = defaultQuery,
                     lyricsResult = lyricsResult,
                     isLoading = isLoadingLyrics,
                     positionMs = positionMs,
                     onSeek = onSeek,
                     onRefresh = onRefreshLyrics,
                     onSwitchCandidate = onSwitchLyricsCandidate,
-                    onAdjustOffset = onAdjustLyricsOffset
+                    onAdjustOffset = onAdjustLyricsOffset,
+                    onManualSearch = onManualSearchLyrics,
+                    onAlignLine = onAlignLyricsLine
                 )
             } else {
                 TrackCoverThumb(
@@ -2000,15 +2010,19 @@ private fun AddToPlaylistDialog(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SyncedLyricsPanel(
+    defaultSearchQuery: String,
     lyricsResult: LyricsResult?,
     isLoading: Boolean,
     positionMs: Long,
     onSeek: (Long) -> Unit,
     onRefresh: () -> Unit,
     onSwitchCandidate: () -> Unit,
-    onAdjustOffset: (Long) -> Unit
+    onAdjustOffset: (Long) -> Unit,
+    onManualSearch: (String) -> Unit,
+    onAlignLine: (Long) -> Unit
 ) {
     val listState = rememberLazyListState()
     val lines = lyricsResult?.lines.orEmpty()
@@ -2016,7 +2030,17 @@ private fun SyncedLyricsPanel(
         LyricsRepository.findActiveLineIndex(lines, positionMs)
     } else -1
 
+    var showSearchDialog by remember { mutableStateOf(false) }
+    var alignedFeedback by remember { mutableStateOf<String?>(null) }
     var pauseAutoScrollUntilMs by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(alignedFeedback) {
+        if (alignedFeedback != null) {
+            delay(2000)
+            alignedFeedback = null
+        }
+    }
+
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
             pauseAutoScrollUntilMs = System.currentTimeMillis() + 4000L
@@ -2047,9 +2071,18 @@ private fun SyncedLyricsPanel(
                 lines.isEmpty() -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("找不到對應歌詞", color = MujiColors.InkSecondary, fontSize = 14.sp)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        TextButton(onClick = onRefresh) {
-                            Text("重新搜尋歌詞", color = MujiColors.MujiRed, fontSize = 12.sp)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { showSearchDialog = true },
+                                shape = RoundedCornerShape(3.dp),
+                                border = BorderStroke(1.dp, MujiColors.MujiRed)
+                            ) {
+                                Text("輸入歌名搜尋", color = MujiColors.MujiRed, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = onRefresh) {
+                                Text("重新比對", color = MujiColors.InkSecondary, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -2089,10 +2122,18 @@ private fun SyncedLyricsPanel(
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = lyricsResult?.isSynced == true) {
-                                        pauseAutoScrollUntilMs = 0L
-                                        onSeek(line.timeMs)
-                                    }
+                                    .combinedClickable(
+                                        enabled = lyricsResult?.isSynced == true,
+                                        onClick = {
+                                            pauseAutoScrollUntilMs = 0L
+                                            onSeek(line.timeMs)
+                                        },
+                                        onLongClick = {
+                                            pauseAutoScrollUntilMs = 0L
+                                            onAlignLine(line.timeMs)
+                                            alignedFeedback = "已將此句對齊目前播放時間"
+                                        }
+                                    )
                                     .padding(vertical = 2.dp)
                             )
                         }
@@ -2102,31 +2143,59 @@ private fun SyncedLyricsPanel(
         }
 
         if (lyricsResult != null && !isLoading) {
-            Spacer(modifier = Modifier.height(8.dp))
+            if (alignedFeedback != null) {
+                Text(
+                    text = alignedFeedback!!,
+                    color = MujiColors.MujiRed,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                )
+            } else if (lyricsResult.isSynced) {
+                Text(
+                    text = "點擊歌詞跳轉 · 長按歌詞一鍵對齊現在時間",
+                    color = MujiColors.InkMuted,
+                    fontSize = 10.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val totalCand = lyricsResult.candidates.size
-                val candLabel = if (totalCand > 1) {
-                    "換一版 (${lyricsResult.activeCandidateIndex + 1}/$totalCand)"
-                } else {
-                    "重新搜尋"
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val totalCand = lyricsResult.candidates.size
+                    val candLabel = if (totalCand > 1) {
+                        "換一版 (${lyricsResult.activeCandidateIndex + 1}/$totalCand)"
+                    } else {
+                        "重搜"
+                    }
+                    Text(
+                        text = candLabel,
+                        color = MujiColors.InkSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                            .clickable { onSwitchCandidate() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        text = "搜歌詞",
+                        color = MujiColors.MujiRed,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .border(1.dp, MujiColors.MujiRed.copy(alpha = 0.4f), RoundedCornerShape(2.dp))
+                            .clickable { showSearchDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
-                Text(
-                    text = candLabel,
-                    color = MujiColors.InkSecondary,
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
-                        .clickable { onSwitchCandidate() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
 
                 if (lyricsResult.isSynced) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -2158,6 +2227,57 @@ private fun SyncedLyricsPanel(
             }
         }
     }
+
+    if (showSearchDialog) {
+        SearchLyricsDialog(
+            initialQuery = defaultSearchQuery,
+            onDismiss = { showSearchDialog = false },
+            onSearch = { query ->
+                showSearchDialog = false
+                onManualSearch(query)
+            }
+        )
+    }
+}
+
+@Composable
+private fun SearchLyricsDialog(
+    initialQuery: String,
+    onDismiss: () -> Unit,
+    onSearch: (String) -> Unit
+) {
+    var query by remember { mutableStateOf(initialQuery) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MujiColors.CardBg,
+        title = { Text("手動搜尋歌詞", color = MujiColors.InkPrimary, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "輸入「歌名」或「歌名 歌手」精準比對時間軸歌詞",
+                    color = MujiColors.InkSecondary,
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("例如：出借 覃云", fontSize = 13.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (query.isNotBlank()) onSearch(query) }) {
+                Text("搜尋", color = MujiColors.MujiRed)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = MujiColors.InkSecondary)
+            }
+        }
+    )
 }
 
 @Composable

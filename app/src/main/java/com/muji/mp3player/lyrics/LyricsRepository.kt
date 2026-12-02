@@ -108,6 +108,44 @@ class LyricsRepository(private val context: Context) {
             )
         }
 
+    suspend fun searchByCustomQuery(track: AudioTrack, query: String): LyricsResult? =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            if (trimmed.isBlank()) return@withContext null
+
+            val features = TrackFeatures(
+                title = trimmed,
+                artist = "",
+                album = "",
+                durationSec = (track.durationMs / 1000L).coerceAtLeast(0L),
+                versionTag = null,
+                prefersChinese = containsChinese(trimmed)
+            )
+
+            val allRaw = coroutineScope {
+                val lrcLibJob = async { searchLrcLib(trimmed, features) }
+                val neteaseJob = async { searchNetEase(features) }
+                lrcLibJob.await() + neteaseJob.await()
+            }
+
+            val ranked = allRaw
+                .distinctBy { it.rawLrc.trim() }
+                .filter { passesInternalSanity(it.rawLrc, it.isSynced) }
+                .sortedByDescending { it.score }
+                .take(5)
+
+            if (ranked.isEmpty()) return@withContext null
+
+            val best = ranked.first()
+            cacheFileFor(track).writeText(best.rawLrc)
+            buildResultFromRaw(
+                raw = best.rawLrc,
+                source = best.source,
+                candidates = ranked,
+                activeIdx = 0
+            )
+        }
+
     suspend fun switchCandidate(track: AudioTrack, current: LyricsResult, nextIndex: Int): LyricsResult? =
         withContext(Dispatchers.IO) {
             val candidates = current.candidates
