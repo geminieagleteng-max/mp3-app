@@ -1107,7 +1107,9 @@
           GitHub 開源倉庫
         </a>
       </div>
-      <div class="hero-meta">Android 7.0+ · 免登入直接下載 · 內建離線轉檔與同步歌詞</div>
+      <div class="hero-meta">
+        Android 7.0+ · 免登入直接下載 · 內建離線轉檔與同步歌詞<span id="hero-dl-count"></span>
+      </div>
 
       <div class="scroll-cue" aria-hidden="true">
         <span>向下滑動・自動演繹四幕體驗</span>
@@ -1481,6 +1483,10 @@
           <span class="spec-k">授權與防偽保護</span>
           <span class="spec-v">GNU GPL-3.0 授權 · R8 混淆與專屬簽章 · 附 SHA-256 校驗</span>
         </div>
+        <div class="spec-cell">
+          <span class="spec-k">即時下載統計</span>
+          <span id="spec-dl-count" class="spec-v">統計載入中…</span>
+        </div>
       </div>
     </section>
 
@@ -1730,6 +1736,45 @@
         document.getElementById("s4-vol-num").textContent = `${cur.vol}%`;
         document.getElementById("s4-vol-fill").style.width = `${cur.vol}%`;
       }, 2400);
+
+      // Live APK Download Counter via GitHub Releases API (with 2-min localStorage cache)
+      function renderDownloadCount(count) {
+        if (typeof count !== "number" || Number.isNaN(count)) return;
+        const heroEl = document.getElementById("hero-dl-count");
+        const specEl = document.getElementById("spec-dl-count");
+        if (heroEl) {
+          heroEl.innerHTML = ` · 目前已累積 <strong style="color:var(--red);font-weight:500;">${count.toLocaleString()}</strong> 次下載`;
+        }
+        if (specEl) {
+          specEl.textContent = `已累積 ${count.toLocaleString()} 次下載（GitHub Releases 即時統計）`;
+        }
+      }
+
+      const CACHE_KEY = "hiroi_dl_count_cache";
+      try {
+        const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+        if (cached && Date.now() - cached.ts < 120000) {
+          renderDownloadCount(cached.count);
+        } else {
+          fetch("https://api.github.com/repos/geminieagleteng-max/mp3-app/releases")
+            .then((r) => r.ok ? r.json() : Promise.reject())
+            .then((releases) => {
+              let total = 0;
+              releases.forEach((rel) => {
+                (rel.assets || []).forEach((a) => {
+                  if (a.name && a.name.endsWith(".apk")) {
+                    total += Number(a.download_count || 0);
+                  }
+                });
+              });
+              renderDownloadCount(total);
+              localStorage.setItem(CACHE_KEY, JSON.stringify({ count: total, ts: Date.now() }));
+            })
+            .catch(() => {
+              if (cached) renderDownloadCount(cached.count);
+            });
+        }
+      } catch {}
     })();
   </script>
 </body>
