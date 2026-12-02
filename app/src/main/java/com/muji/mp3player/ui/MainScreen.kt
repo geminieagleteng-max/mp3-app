@@ -120,6 +120,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -133,6 +134,7 @@ import coil.compose.AsyncImage
 import com.muji.mp3player.audio.AmbientType
 import com.muji.mp3player.data.StorageConfig
 import com.muji.mp3player.data.StorageMode
+import com.muji.mp3player.data.WeeklyFootprintSummary
 import com.muji.mp3player.lyrics.LyricsRepository
 import com.muji.mp3player.lyrics.LyricsResult
 import com.muji.mp3player.model.AudioTrack
@@ -149,9 +151,11 @@ import kotlin.math.sin
 @Composable
 fun MainScreen(viewModel: MainViewModel) {
     val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
     var showFullPlayer by remember { mutableStateOf(false) }
     var showSplash by remember { mutableStateOf(true) }
     var showAmbientDialog by remember { mutableStateOf(false) }
+    var showFootprintsDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MujiColors.PaperBg,
@@ -179,6 +183,7 @@ fun MainScreen(viewModel: MainViewModel) {
             Spacer(modifier = Modifier.height(8.dp))
             MujiHeader(
                 ambientType = state.ambientType,
+                onOpenFootprints = { showFootprintsDialog = true },
                 onOpenAmbient = { showAmbientDialog = true },
                 onUpdateEngine = { viewModel.updateEngine() }
             )
@@ -265,6 +270,13 @@ fun MainScreen(viewModel: MainViewModel) {
                     onAdjustLyricsOffset = viewModel::adjustLyricsOffset,
                     onManualSearchLyrics = viewModel::searchLyricsManually,
                     onAlignLyricsLine = viewModel::alignLyricsLineToNow,
+                    onShareLrc = {
+                        viewModel.buildShareableLrcFile()?.let { file ->
+                            FootprintsShareHelper.shareLrcFile(context, file, current.title)
+                        }
+                    },
+                    onImportLrcText = viewModel::importLyricsText,
+                    onImportLrcUri = viewModel::importLyricsFromUri,
                     onClose = { showFullPlayer = false }
                 )
             }
@@ -285,6 +297,15 @@ fun MainScreen(viewModel: MainViewModel) {
             onSelectType = viewModel::setAmbientType,
             onVolumeChange = viewModel::setAmbientVolume,
             onDismiss = { showAmbientDialog = false }
+        )
+    }
+
+    if (showFootprintsDialog) {
+        val summary = remember(showFootprintsDialog) { viewModel.getWeeklyFootprints() }
+        FootprintsDialog(
+            summary = summary,
+            onShareCard = { FootprintsShareHelper.shareFootprintsCard(context, summary) },
+            onDismiss = { showFootprintsDialog = false }
         )
     }
 }
@@ -432,6 +453,7 @@ private fun HiroiLogoMark(sizeDp: Int = 26) {
 @Composable
 private fun MujiHeader(
     ambientType: AmbientType,
+    onOpenFootprints: () -> Unit,
     onOpenAmbient: () -> Unit,
     onUpdateEngine: () -> Unit
 ) {
@@ -459,7 +481,20 @@ private fun MujiHeader(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onOpenAmbient) {
+            TextButton(
+                onClick = onOpenFootprints,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "足跡",
+                    color = MujiColors.InkSecondary,
+                    fontSize = 12.sp
+                )
+            }
+            TextButton(
+                onClick = onOpenAmbient,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+            ) {
                 val active = ambientType != AmbientType.NONE
                 Text(
                     text = if (active) "環境音·${ambientType.label}" else "環境音",
@@ -468,7 +503,10 @@ private fun MujiHeader(
                     fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
                 )
             }
-            TextButton(onClick = onUpdateEngine) {
+            TextButton(
+                onClick = onUpdateEngine,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+            ) {
                 Text(
                     text = "更新引擎",
                     color = MujiColors.InkSecondary,
@@ -1521,6 +1559,9 @@ private fun FullPlayerSheet(
     onAdjustLyricsOffset: (Long) -> Unit,
     onManualSearchLyrics: (String) -> Unit,
     onAlignLyricsLine: (Long) -> Unit,
+    onShareLrc: () -> Unit,
+    onImportLrcText: (String, (Boolean) -> Unit) -> Unit,
+    onImportLrcUri: (Uri, (Boolean) -> Unit) -> Unit,
     onClose: () -> Unit
 ) {
     var showSleepDialog by remember { mutableStateOf(false) }
@@ -1611,7 +1652,10 @@ private fun FullPlayerSheet(
                     onSwitchCandidate = onSwitchLyricsCandidate,
                     onAdjustOffset = onAdjustLyricsOffset,
                     onManualSearch = onManualSearchLyrics,
-                    onAlignLine = onAlignLyricsLine
+                    onAlignLine = onAlignLyricsLine,
+                    onShareLrc = onShareLrc,
+                    onImportLrcText = onImportLrcText,
+                    onImportLrcUri = onImportLrcUri
                 )
             } else {
                 TrackCoverThumb(
@@ -2022,7 +2066,10 @@ private fun SyncedLyricsPanel(
     onSwitchCandidate: () -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onManualSearch: (String) -> Unit,
-    onAlignLine: (Long) -> Unit
+    onAlignLine: (Long) -> Unit,
+    onShareLrc: () -> Unit,
+    onImportLrcText: (String, (Boolean) -> Unit) -> Unit,
+    onImportLrcUri: (Uri, (Boolean) -> Unit) -> Unit
 ) {
     val listState = rememberLazyListState()
     val lines = lyricsResult?.lines.orEmpty()
@@ -2031,6 +2078,7 @@ private fun SyncedLyricsPanel(
     } else -1
 
     var showSearchDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
     var alignedFeedback by remember { mutableStateOf<String?>(null) }
     var pauseAutoScrollUntilMs by remember { mutableStateOf(0L) }
 
@@ -2079,6 +2127,13 @@ private fun SyncedLyricsPanel(
                                 border = BorderStroke(1.dp, MujiColors.MujiRed)
                             ) {
                                 Text("輸入歌名搜尋", color = MujiColors.MujiRed, fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { showImportDialog = true },
+                                shape = RoundedCornerShape(3.dp),
+                                border = BorderStroke(1.dp, MujiColors.Hairline)
+                            ) {
+                                Text("匯入 .lrc", color = MujiColors.InkSecondary, fontSize = 12.sp)
                             }
                             TextButton(onClick = onRefresh) {
                                 Text("重新比對", color = MujiColors.InkSecondary, fontSize = 12.sp)
@@ -2191,6 +2246,24 @@ private fun SyncedLyricsPanel(
                             .clickable { showSearchDialog = true }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
+                    Text(
+                        text = "分享",
+                        color = MujiColors.InkSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                            .clickable { onShareLrc() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        text = "匯入",
+                        color = MujiColors.InkSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .border(1.dp, MujiColors.Hairline, RoundedCornerShape(2.dp))
+                            .clickable { showImportDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
 
                 if (lyricsResult.isSynced) {
@@ -2238,6 +2311,221 @@ private fun SyncedLyricsPanel(
             }
         )
     }
+
+    if (showImportDialog) {
+        ImportLyricsDialog(
+            onDismiss = { showImportDialog = false },
+            onImportText = { raw ->
+                onImportLrcText(raw) { ok ->
+                    showImportDialog = false
+                    alignedFeedback = if (ok) "已匯入並套用歌詞" else "歌詞格式無效或為空"
+                }
+            },
+            onImportUri = { uri ->
+                onImportLrcUri(uri) { ok ->
+                    showImportDialog = false
+                    alignedFeedback = if (ok) "已從檔案匯入並套用歌詞" else "無法讀取該歌詞檔案"
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ImportLyricsDialog(
+    onDismiss: () -> Unit,
+    onImportText: (String) -> Unit,
+    onImportUri: (Uri) -> Unit
+) {
+    var lrcText by remember { mutableStateOf("") }
+    val clipboardManager = LocalClipboardManager.current
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportUri(uri)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MujiColors.CardBg,
+        title = { Text("匯入 .lrc 歌詞", color = MujiColors.InkPrimary, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { filePicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
+                    shape = RoundedCornerShape(3.dp),
+                    border = BorderStroke(1.dp, MujiColors.MujiRed),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("選擇手機裡的 .lrc / .txt 檔案", color = MujiColors.MujiRed, fontSize = 12.sp)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("或直接貼上 LRC 內容", color = MujiColors.InkSecondary, fontSize = 12.sp)
+                    TextButton(
+                        onClick = {
+                            clipboardManager.getText()?.text?.let { lrcText = it }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("貼上", color = MujiColors.MujiRed, fontSize = 12.sp)
+                    }
+                }
+                OutlinedTextField(
+                    value = lrcText,
+                    onValueChange = { lrcText = it },
+                    placeholder = { Text("[00:12.34]第一句歌詞...", fontSize = 12.sp) },
+                    minLines = 4,
+                    maxLines = 7,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (lrcText.isNotBlank()) onImportText(lrcText) }) {
+                Text("套用貼上內容", color = MujiColors.MujiRed)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = MujiColors.InkSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun FootprintsDialog(
+    summary: WeeklyFootprintSummary,
+    onShareCard: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MujiColors.PaperBg,
+        title = null,
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MujiColors.CardBg, RoundedCornerShape(4.dp))
+                    .border(1.dp, MujiColors.Hairline, RoundedCornerShape(4.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HiroiLogoMark(sizeDp = 28)
+                    Column {
+                        Text(
+                            text = "拾音足跡",
+                            color = MujiColors.InkPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "HIROI · ${summary.weekLabel}",
+                            color = MujiColors.InkMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(MujiColors.Hairline))
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("本週累計聆聽", color = MujiColors.InkSecondary, fontSize = 11.sp)
+                    Text(
+                        text = FootprintsShareHelper.formatDurationZh(summary.totalListeningMs),
+                        color = MujiColors.MujiRed,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(MujiColors.Hairline))
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("本週最常聽的歌", color = MujiColors.InkSecondary, fontSize = 11.sp)
+                    if (summary.topTracks.isEmpty()) {
+                        Text("尚無播放紀錄，先去聽一首歌吧。", color = MujiColors.InkMuted, fontSize = 12.sp)
+                    } else {
+                        summary.topTracks.forEachIndexed { idx, stat ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "0${idx + 1}",
+                                    color = MujiColors.MujiRed,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stat.title,
+                                        color = MujiColors.InkPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${FootprintsShareHelper.formatDurationZh(stat.playMs)} · ${stat.artist.ifBlank { "拾音音樂庫" }}",
+                                        color = MujiColors.InkMuted,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(MujiColors.Hairline))
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("本週最愛環境白噪音", color = MujiColors.InkSecondary, fontSize = 11.sp)
+                    val ambText = if (summary.favoriteAmbient != null && summary.favoriteAmbientMs > 0L) {
+                        "${summary.favoriteAmbient.label} · ${FootprintsShareHelper.formatDurationZh(summary.favoriteAmbientMs)}"
+                    } else {
+                        "尚未開啟環境音混音"
+                    }
+                    Text(
+                        text = ambText,
+                        color = MujiColors.InkPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Text(
+                    text = "資料僅存於本機，不上傳伺服器",
+                    color = MujiColors.InkMuted,
+                    fontSize = 10.sp
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onShareCard) {
+                Text("分享小卡圖片", color = MujiColors.MujiRed, fontWeight = FontWeight.Medium)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("關閉", color = MujiColors.InkSecondary)
+            }
+        }
+    )
 }
 
 @Composable

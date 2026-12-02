@@ -3,6 +3,7 @@ package com.muji.mp3player.ui
 import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,8 +17,10 @@ import com.muji.mp3player.MujiApp
 import com.muji.mp3player.audio.AmbientNoiseEngine
 import com.muji.mp3player.audio.AmbientType
 import com.muji.mp3player.data.AudioRepository
+import com.muji.mp3player.data.ListeningStatsRepository
 import com.muji.mp3player.data.StorageConfig
 import com.muji.mp3player.data.StorageMode
+import com.muji.mp3player.data.WeeklyFootprintSummary
 import com.muji.mp3player.downloader.YoutubeDownloader
 import com.muji.mp3player.lyrics.LyricsRepository
 import com.muji.mp3player.lyrics.LyricsResult
@@ -85,6 +88,7 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = AudioRepository(application)
     private val lyricsRepository = LyricsRepository(application)
+    private val statsRepository = ListeningStatsRepository(application)
     private val downloader = YoutubeDownloader()
     private val ambientEngine = AmbientNoiseEngine()
 
@@ -95,6 +99,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var mediaController: MediaController? = null
     private var sleepTimerJob: Job? = null
     private var lyricsJob: Job? = null
+    private var pendingTrackDeltaMs: Long = 0L
+    private var pendingAmbientDeltaMs: Long = 0L
+    private var lastStatTrack: AudioTrack? = null
+    private var lastStatAmbient: AmbientType = AmbientType.NONE
 
     init {
         refreshLibrary()
@@ -130,6 +138,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         val id = mediaItem?.mediaId
                         val matched = _uiState.value.tracks.find { it.id == id }
+                        flushListeningStats()
+                        matched?.let {
+                            statsRepository.recordTrackPlayStart(it.id, it.title, it.artist)
+                        }
                         _uiState.update {
                             it.copy(
                                 currentTrack = matched,
@@ -158,18 +170,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }, ContextCompat.getMainExecutor(context))
     }
 
+    private fun flushListeningStats() {
+        val track = lastStatTrack ?: _uiState.value.currentTrack
+        val ambient = lastStatAmbient
+        if (pendingTrackDeltaMs > 0L || pendingAmbientDeltaMs > 0L) {
+            statsRepository.recordPlaybackDelta(
+                trackId = track?.id,
+                trackTitle = track?.title,
+                trackArtist = track?.artist,
+                trackDeltaMs = pendingTrackDeltaMs,
+                ambientType = ambient,
+                ambientDeltaMs = pendingAmbientDeltaMs
+            )
+            pendingTrackDeltaMs = 0L
+            pendingAmbientDeltaMs = 0L
+        }
+    }
+
     private fun startProgressTicker() {
         viewModelScope.launch {
+            var lastTick = SystemClock.elapsedRealtime()
+            var flushAccumulator = 0L
             while (true) {
-                mediaController?.let { player ->
-                    if (player.isPlaying) {
-                        _uiState.update {
-                            it.copy(
-                                positionMs = player.currentPosition.coerceAtLeast(0L),
-                                durationMs = player.duration.coerceAtLeast(0L)
-                            )
-                        }
+                val now = SystemClock.elapsedRealtime()
+                val delta = (now - lastTick).coerceIn(0L, 1000L)
+                lastTick = now
+
+                val player = mediaController
+                val isPlayingNow = player?.isPlaying == true
+                val curTrack = _uiState.value.currentTrack
+                val curAmbient = _uiState.value.ambientType
+
+                if (isPlayingNow && curTrack != null) {
+                    lastStatTrack = curTrack
+                    pendingTrackDeltaMs += delta
+                    _uiState.update {
+                        it.copy(
+                            positionMs = player!!.currentPosition.coerceAtLeast(0L),
+                            durationMs = player.duration.coerceAtLeast(0L)
+                        )
                     }
+                }
+                if (curAmbient != AmbientType.NONE) {
+                    lastStatAmbient = curAmbient
+                    pendingAmbientDeltaMs += delta
+                }
+                flushAccumulator += delta
+                if (flushAccumulator >= 5000L) {
+                    flushAccumulator = 0L
+                    flushListeningStats()
                 }
                 delay(250)
             }
@@ -469,6 +518,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         player.setPlaybackSpeed(_uiState.value.playbackSpeed)
         player.prepare()
         player.play()
+        flushListeningStats()
+        statsRepository.recordTrackPlayStart(track.id, track.title, track.artist)
         _uiState.update {
             it.copy(
                 currentTrack = track,
@@ -535,6 +586,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = lyricsRepository.searchByCustomQuery(track, query)
             _uiState.update { it.copy(isLoadingLyrics = false, lyricsResult = result) }
         }
+    }
+
+    fun buildShareableLrcFile(): File? {
+        val track = _uiState.value.currentTrack ?: return null
+        val current = _uiState.value.lyricsResult ?: return null
+        if (current.lines.isEmpty()) return null
+        val lrcContent = lyricsRepository.exportNormalizedLrc(track, current)
+        val shareDir = File(getApplication<Application>().cacheDir, "share").apply {
+            if (!exists()) mkdirs()
+        }
+        val safeName = track.title
+            .replace(Regex("""[\\/:*?"<>|]"""), "_")
+            .trim()
+            .ifBlank { "hiroi_lyrics" }
+            .take(48)
+        val outFile = File(shareDir, "$safeName.lrc")
+        outFile.writeText(lrcContent)
+        return outFile
+    }
+
+    fun importLyricsText(rawText: String, onDone: (Boolean) -> Unit = {}) {
+        val track = _uiState.value.currentTrack ?: run {
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val imported = lyricsRepository.importLrc(track, rawText)
+            if (imported != null) {
+                _uiState.update { it.copy(lyricsResult = imported) }
+                onDone(true)
+            } else {
+                onDone(false)
+            }
+        }
+    }
+
+    fun importLyricsFromUri(uri: Uri, onDone: (Boolean) -> Unit = {}) {
+        val track = _uiState.value.currentTrack ?: run {
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val text = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+            }.getOrNull()
+            if (text.isNullOrBlank()) {
+                onDone(false)
+                return@launch
+            }
+            val imported = lyricsRepository.importLrc(track, text)
+            if (imported != null) {
+                _uiState.update { it.copy(lyricsResult = imported) }
+                onDone(true)
+            } else {
+                onDone(false)
+            }
+        }
+    }
+
+    fun getWeeklyFootprints(): WeeklyFootprintSummary {
+        flushListeningStats()
+        return statsRepository.getWeeklySummary()
     }
 
     fun togglePlayPause() {
@@ -745,6 +860,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        flushListeningStats()
         sleepTimerJob?.cancel()
         lyricsJob?.cancel()
         ambientEngine.stop()

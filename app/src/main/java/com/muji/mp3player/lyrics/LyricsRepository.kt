@@ -175,6 +175,49 @@ class LyricsRepository(private val context: Context) {
             ) ?: current.copy(offsetMs = newOffsetMs, rawLrc = updatedRaw)
         }
 
+    fun exportNormalizedLrc(track: AudioTrack, result: LyricsResult): String {
+        val sb = StringBuilder()
+        sb.append("[ti:${track.title.trim()}]\n")
+        if (track.artist.isNotBlank()) {
+            sb.append("[ar:${track.artist.trim()}]\n")
+        }
+        sb.append("[by:拾音 HIROI]\n")
+        if (result.isSynced) {
+            result.lines.forEach { line ->
+                val t = line.timeMs.coerceAtLeast(0L)
+                val totalSec = t / 1000L
+                val min = totalSec / 60L
+                val sec = totalSec % 60L
+                val centis = (t % 1000L) / 10L
+                sb.append("[%02d:%02d.%02d]%s\n".format(min, sec, centis, line.text))
+            }
+        } else {
+            result.lines.forEach { line ->
+                sb.append(line.text).append('\n')
+            }
+        }
+        return sb.toString()
+    }
+
+    suspend fun importLrc(track: AudioTrack, rawContent: String): LyricsResult? =
+        withContext(Dispatchers.IO) {
+            val trimmed = rawContent.trim()
+            if (trimmed.isEmpty()) return@withContext null
+            val normalized = if (trimmed.contains("-->") && !isLikelySynced(trimmed)) {
+                convertVttToLrc(trimmed).ifBlank { trimmed }
+            } else {
+                trimmed
+            }
+            cacheFileFor(track).writeText(normalized)
+            val synced = isLikelySynced(normalized)
+            buildResultFromRaw(
+                raw = normalized,
+                source = "手動匯入",
+                candidates = listOf(LyricCandidate("imported", normalized, synced, "手動匯入", 100.0)),
+                activeIdx = 0
+            )
+        }
+
     private fun extractTrackFeatures(track: AudioTrack): TrackFeatures {
         var album = ""
         var id3Title = ""
